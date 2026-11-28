@@ -7,6 +7,8 @@
 # its .files, then SHA256SUMS over all of them. Both packed zips are unpacked again into one folder,
 # as a launcher installs them: SwanStation must boot the real PS1 core, and LRPS2, which boots
 # nothing without a BIOS and is given none, must load and report its identity and the missing BIOS.
+# The PS3 package, parallel-ps3 (PS3) in anyps5-retro-host-<version>-<os>-<arch>-ps3.zip, holds the
+# core ps3-core.yml built and ran through the host, and for macOS MoltenVK (docs/ps3.md "Releases").
 # SHA256SUMS is left unsigned: the maintainers sign it with the release key (docs/host.md
 # "Releases"). A tag v<version> must match the version in CMakeLists.txt.
 name: release
@@ -20,6 +22,7 @@ on:
       - tests/package_release_test.py
       - tools/core_identity.py
       - cores/**
+      - .github/workflows/ps3-core.yml
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -27,6 +30,7 @@ on:
       - tests/package_release_test.py
       - tools/core_identity.py
       - cores/**
+      - .github/workflows/ps3-core.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +38,10 @@ env:
   NUGGET_COMMIT: 875bfcbe3ea5d1a0de0de0f3c88c9f977fb9abf4
   SWANSTATION_COMMIT: 631f0fb31b809e0f889d7c551fe695788e39c1d3
   LRPS2_COMMIT: c0d39a58e0417189abdd2d77ba1b73126083b41f
+  # parallel-ps3 as ps3-core.yml builds and tests it, which release.yml calls (docs/ps3.md "The core").
+  PS3_REPOSITORY: https://github.com/B-Howell/parallel-ps3.git
+  PS3_COMMIT: 0e8b620ac31f759d0c6f6e7e89bf53e557033785
+  PS3_BASE: b5be01e58dc7c18a1e499a71653c848a1a39c375
   # SwanStation's Vulkan headers (dep/vulkan-loader) are Apache-2.0 and name the licence only by
   # URL, so its text is shipped too: SPDX's copy at a fixed tag, checked by its sha256.
   APACHE_URL: https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt
@@ -54,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - id: version
-        name: Read the version and check the tag and the tested SwanStation and LRPS2 commits
+        name: Read the version and check the tag and the tested SwanStation, LRPS2 and parallel-ps3 commits
         run: |
           version="$(sed -n 's/^project(anyps5_retro_host VERSION \([0-9]*\.[0-9]*\.[0-9]*\) .*/\1/p' CMakeLists.txt)"
           test -n "$version"
@@ -70,6 +78,12 @@ jobs:
             echo "real-core.yml tests another LRPS2 commit than this release ships" >&2
             exit 1
           }
+          for name in PS3_REPOSITORY PS3_COMMIT PS3_BASE; do
+            grep -qxF "  $name: ${!name}" .github/workflows/ps3-core.yml || {
+              echo "ps3-core.yml builds another $name than this release names" >&2
+              exit 1
+            }
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   ps1-files:
@@ -96,6 +110,103 @@ jobs:
         with:
           name: ps1-files-for-release
           path: out
+
+  # Each system's parallel-ps3, built and run through the host by ps3-core.yml (from the Actions
+  # cache when PS3_COMMIT was built before).
+  ps3-core:
+    needs: version
+    uses: ./.github/workflows/ps3-core.yml
+
+  # The PS3 package of each system (docs/ps3.md "Releases"): the core ps3-core tested, with its
+  # licences, SOURCE-ps3.txt and, for macOS, MoltenVK. The zip must hold exactly the files that ran.
+  ps3-package:
+    needs: [version, ps3-core]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux-x64
+            core: parallel_ps3_libretro.so
+          - system: windows-x64
+            core: parallel_ps3_libretro.dll
+          - system: macos-arm64
+            core: parallel_ps3_libretro.dylib
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: ps3-core-${{ matrix.system }}
+          path: ps3-out
+      - if: matrix.system == 'windows-x64'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: ps3-licences-${{ matrix.system }}
+          path: ps3-licences
+      - name: Fetch parallel-ps3 and the submodules its core builds in, for their licences
+        run: |
+          git init -q ps3
+          git -C ps3 fetch -q --depth 1 "$PS3_REPOSITORY" "$PS3_COMMIT"
+          git -C ps3 checkout -q FETCH_HEAD
+          sed -i 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
+          git -C ps3 submodule -q sync
+          git -C ps3 submodule -q update --init --depth 1 3rdparty/asmjit/asmjit 3rdparty/libusb/libusb \
+            3rdparty/rtmidi/rtmidi 3rdparty/fusion/fusion
+      # The Vulkan headers name Apache-2.0 and MIT only by URL, so the Apache-2.0 text goes with them,
+      # as for SwanStation's.
+      - name: Fetch the Apache-2.0 text
+        run: |
+          curl -fsSL "$APACHE_URL" -o apache-2.0.txt
+          echo "$APACHE_SHA256  apache-2.0.txt" | sha256sum -c -
+      - name: Pack the PS3 package
+        run: |
+          set -- --notice ps3-asmjit-Zlib.txt=ps3/3rdparty/asmjit/asmjit/LICENSE.md \
+            --notice ps3-libusb-LGPL-2.1-or-later.txt=ps3/3rdparty/libusb/libusb/COPYING \
+            --notice ps3-rtmidi-MIT.txt=ps3/3rdparty/rtmidi/rtmidi/LICENSE \
+            --notice ps3-fusion-MIT.txt=ps3/3rdparty/fusion/fusion/LICENSE.md \
+            --notice ps3-llvm-Apache-2.0-WITH-LLVM-exception.txt=ps3/3rdparty/llvm/llvm/LICENSE.TXT \
+            --notice ps3-llvm-regex-BSD-3-Clause.txt=ps3/3rdparty/llvm/llvm/llvm/lib/Support/COPYRIGHT.regex \
+            --notice ps3-llvm-blake3.txt=ps3/3rdparty/llvm/llvm/llvm/lib/Support/BLAKE3/LICENSE \
+            --notice ps3-vulkan-headers.txt=ps3/3rdparty/Vulkan-Headers/LICENSE.md \
+            --notice ps3-vulkan-headers-Apache-2.0.txt=apache-2.0.txt \
+            --notice ps3-h264-MIT.txt=ps3/rpcs3/libretro/libretro-common/formats/h264/COPYING.MIT \
+            --notice ps3-h264-OpenH264-BSD-2-Clause.txt=ps3/rpcs3/libretro/libretro-common/formats/h264/COPYING.OpenH264 \
+            --mit-notice ps3-libretro-common-MIT.txt=ps3/rpcs3/libretro/libretro-common \
+            --mit-notice ps3-khronos-gl-MIT.txt=ps3/3rdparty/GL \
+            --mit-notice ps3-fidelityfx-fsr-MIT.txt=ps3/3rdparty/GPUOpen/include \
+            --mit-notice ps3-unordered-dense-MIT.txt=ps3/3rdparty/unordered_dense/include/unordered_dense.h \
+            --mit-notice ps3-lurlparser-MIT.txt=ps3/Utilities/LUrlParser.cpp
+          case "${{ matrix.system }}" in
+            macos-arm64)
+              # sse2neon names its contributors and then the MIT grant, with no copyright line, so its
+              # notice is that block as the header states it.
+              awk '/^\/\/ This header file provides/ { f = 1 } f { print } f && /^ \*\/$/ { exit }' \
+                ps3/rpcs3/Emu/CPU/sse2neon.h > sse2neon-notice.txt
+              grep -q 'Permission is hereby granted' sse2neon-notice.txt
+              set -- "$@" --notice ps3-sse2neon-MIT.txt=sse2neon-notice.txt \
+                --moltenvk ps3-out/libMoltenVK.dylib --moltenvk-licence ps3-out/MoltenVK-LICENSE ;;
+            windows-x64)
+              for file in ps3-licences/*; do set -- "$@" --notice "ps3-clang64-$(basename "$file")=$file"; done ;;
+          esac
+          python3 tools/package_release.py --version "${{ needs.version.outputs.version }}" \
+            --system ${{ matrix.system }} --ps3-core ps3-out/${{ matrix.core }} --ps3-core-licence ps3/LICENSE \
+            --ps3-repository "$PS3_REPOSITORY" --ps3-commit "$PS3_COMMIT" --ps3-base "$PS3_BASE" "$@" --out release
+      - name: The zip holds the core and MoltenVK that ran, and names this run's source
+        run: |
+          stem="anyps5-retro-host-${{ needs.version.outputs.version }}-${{ matrix.system }}-ps3"
+          python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "release/$stem.zip" unpacked
+          cmp ps3-out/${{ matrix.core }} unpacked/${{ matrix.core }}
+          if [ "${{ matrix.system }}" = macos-arm64 ]; then cmp ps3-out/libMoltenVK.dylib unpacked/libMoltenVK.dylib; fi
+          grep -qxF "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY at commit $GITHUB_SHA." unpacked/SOURCE-ps3.txt
+          cat unpacked/SOURCE-ps3.txt
+          ls -l unpacked unpacked/licenses
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: release-ps3-${{ matrix.system }}
+          path: release
+          if-no-files-found: error
 
   package:
     needs: [version, ps1-files]
@@ -303,6 +414,15 @@ jobs:
           git -C lrps2 submodule update -q --init --depth 1 --recursive
       - name: Apply the host's LRPS2 patches, so the archive holds the source that was built
         run: bash host/cores/apply-core-patches.sh lrps2 lrps2
+      - name: Fetch parallel-ps3 with its submodules
+        run: |
+          git init -q ps3
+          git -C ps3 config core.autocrlf false
+          git -C ps3 fetch -q --depth 1 "$PS3_REPOSITORY" "$PS3_COMMIT"
+          git -C ps3 checkout -q FETCH_HEAD
+          sed -i 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
+          git -C ps3 submodule -q sync
+          git -C ps3 submodule -q update --init --depth 1 --recursive
       - name: Pack the source
         run: |
           stem="anyps5-retro-host-${{ needs.version.outputs.version }}-source"
@@ -311,7 +431,7 @@ jobs:
           echo "$APACHE_SHA256  $stem/swanstation-vulkan-headers-Apache-2.0.txt" | sha256sum -c -
           curl -fsSL "$LGPL_URL" -o "$stem/lrps2-LGPL-3.0-or-later.txt"
           echo "$LGPL_SHA256  $stem/lrps2-LGPL-3.0-or-later.txt" | sha256sum -c -
-          mv host swanstation lrps2 "$stem/"
+          mv host swanstation lrps2 ps3 "$stem/"
           tar --exclude=.git --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - "$stem" | gzip -9n > "release/$stem.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
@@ -320,7 +440,7 @@ jobs:
           if-no-files-found: error
 
   sums:
-    needs: [version, package, source]
+    needs: [version, package, ps3-package, source]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -338,8 +458,8 @@ jobs:
           python3 tools/package_release.py --sums release release/*.zip release/*.files release/*-source.tar.gz
           python3 tools/package_release.py --check release --version "$VERSION" \
             --host-repository "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --host-commit "$GITHUB_SHA" \
-            --swanstation-commit "$SWANSTATION_COMMIT" --lrps2-commit "$LRPS2_COMMIT"
-          test "$(ls release/*.zip | wc -l)" -eq 6
+            --swanstation-commit "$SWANSTATION_COMMIT" --lrps2-commit "$LRPS2_COMMIT" --ps3-commit "$PS3_COMMIT"
+          test "$(ls release/*.zip | wc -l)" -eq 9
           (cd release && sha256sum -c SHA256SUMS)
       # Only a tag's run uploads the artifact the maintainers sign; any other run's artifact is
       # named for its commit, so it cannot be taken for a release (docs/host.md "Releases").

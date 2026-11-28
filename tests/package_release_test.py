@@ -573,6 +573,99 @@ with tempfile.TemporaryDirectory() as folder:
     check('the LRPS2 package holds its core, SOURCE-lrps2.txt and its licences',
           [name for name, _, _ in p.lrps2_files(LRPS2Arguments, FORK, 'c' * 40)],
           ['pcsx2_libretro.so', 'SOURCE-lrps2.txt', 'licenses/lrps2-GPL-3.0.txt', 'licenses/lrps2-x.txt'])
+    ps3_repository = 'https://github.com/B-Howell/parallel-ps3.git'
+    def attempt(function, *arguments):
+        try:
+            return function(*arguments)
+        except SystemExit as refusal:
+            return f'refused: {refusal}'
+    (folder / 'libMoltenVK.dylib').write_bytes(b'moltenvk')
+    (folder / 'MOLTENVK').write_bytes(b'apache')
+    class PS3Arguments:
+        system = 'linux-x64'
+        version = '1.1.0'
+        ps3_core = folder / 'lib.so'
+        ps3_core_licence = folder / 'COPYING'
+        ps3_repository = ps3_repository
+        ps3_commit = 'a' * 40
+        ps3_base = 'b' * 40
+        moltenvk = None
+        moltenvk_licence = None
+        notice = [f'ps3-x.txt={folder / "COPYING"}']
+        mit_notice = None
+        bsd_notice = None
+    check('the Linux PS3 package holds its core, SOURCE-ps3.txt and its licences',
+          [name for name, _, _ in p.ps3_files(PS3Arguments, FORK, 'c' * 40)],
+          ['parallel_ps3_libretro.so', 'SOURCE-ps3.txt', 'licenses/ps3-GPL-2.0-only.txt', 'licenses/ps3-x.txt'])
+    PS3Arguments.moltenvk = folder / 'libMoltenVK.dylib'
+    PS3Arguments.moltenvk_licence = folder / 'MOLTENVK'
+    check('the Linux PS3 package refuses MoltenVK',
+          refused(attempt(p.ps3_files, PS3Arguments, FORK, 'c' * 40), '--moltenvk', 'refused for linux-x64'), True)
+    PS3Arguments.system = 'macos-arm64'
+    PS3Arguments.ps3_core = folder / 'lib.so'
+    mac_ps3 = p.ps3_files(PS3Arguments, FORK, 'c' * 40)
+    check('the macOS PS3 package holds MoltenVK beside the core and its licence',
+          [name for name, _, _ in mac_ps3],
+          ['parallel_ps3_libretro.dylib', 'libMoltenVK.dylib', 'SOURCE-ps3.txt', 'licenses/ps3-GPL-2.0-only.txt',
+           'licenses/ps3-moltenvk-Apache-2.0.txt', 'licenses/ps3-x.txt'])
+    mac_source = dict((name, data) for name, data, _ in mac_ps3)['SOURCE-ps3.txt'].decode()
+    check('SOURCE-ps3.txt names the core repository and commit',
+          f'{p.public_url(ps3_repository)} at commit {"a" * 40},' in mac_source,
+          True)
+    check('SOURCE-ps3.txt names the upstream commit it is built on',
+          f'https://github.com/libretro-fork/parallel-ps3 at commit {"b" * 40}' in mac_source, True)
+    check('SOURCE-ps3.txt links what the fork changes from upstream',
+          f'https://github.com/B-Howell/parallel-ps3/compare/{"b" * 40}...{"a" * 40}.patch' in mac_source, True)
+    check('SOURCE-ps3.txt names the host source', f'{FORK} at commit {"c" * 40}.' in mac_source, True)
+    check('SOURCE-ps3.txt says no firmware is in it', 'No PS3 firmware is in this package;' in mac_source, True)
+    check('the macOS SOURCE-ps3.txt names MoltenVK', 'libMoltenVK.dylib is MoltenVK' in mac_source, True)
+    check('the Linux SOURCE-ps3.txt names no MoltenVK',
+          'MoltenVK' in p.ps3_source_text('1.1.0', 'linux-x64', FORK, 'c' * 40, ps3_repository, 'a' * 40, 'b' * 40),
+          False)
+    PS3Arguments.moltenvk = None
+    check('the macOS PS3 package refuses to go without MoltenVK',
+          refused(attempt(p.ps3_files, PS3Arguments, FORK, 'c' * 40), '--moltenvk'), True)
+    PS3Arguments.moltenvk = folder / 'libMoltenVK.dylib'
+    PS3Arguments.notice = [f'lrps2-x.txt={folder / "COPYING"}']
+    check('the PS3 package refuses a licence not named ps3-',
+          refused(attempt(p.ps3_files, PS3Arguments, FORK, 'c' * 40), 'licenses/lrps2-x.txt'), True)
+    PS3Arguments.notice = None
+    PS3Arguments.ps3_repository = '/home/someone/parallel-ps3'
+    check('the PS3 package refuses a repository that is not published',
+          refused(attempt(p.ps3_files, PS3Arguments, FORK, 'c' * 40), '--ps3-repository'), True)
+    code, message = packed('--ps3-core', str(folder / 'lib.so'), '--ps3-core-licence', str(folder / 'COPYING'),
+                           '--ps3-repository', ps3_repository, '--ps3-commit', 'a' * 40, '--ps3-base', 'b' * 40,
+                           '--lrps2-commit', 'e' * 40)
+    check('packing the PS3 package with an LRPS2 commit is refused', code != 0 and '--lrps2-commit' in message, True)
+    code, message = packed('--ps3-core', str(folder / 'lib.so'), '--ps3-core-licence', str(folder / 'COPYING'),
+                           '--ps3-commit', 'a' * 40, '--ps3-base', 'b' * 40)
+    check('packing the PS3 package without its repository is refused', code != 0 and '--ps3-repository' in message,
+          True)
+
+    mac_host = [('anyps5-retro-host', b'host', p.EXECUTABLE), ('swanstation_libretro.dylib', b'core', p.PLAIN),
+                ('licenses/LICENSE', b'licence', p.PLAIN)]
+    mac_core = [('parallel_ps3_libretro.dylib', b'ps3', p.PLAIN), ('licenses/ps3-GPL-2.0-only.txt', b'gpl', p.PLAIN)]
+    vulkan = [('libMoltenVK.dylib', b'moltenvk', p.PLAIN)]
+    with_vulkan = release(release(folder / 'mac-ps3', mac_host, system='macos-arm64'), mac_core + vulkan,
+                          system='macos-arm64', package='ps3')
+    check('a macOS PS3 package with MoltenVK is accepted', checked(with_vulkan), 'accepted')
+    check('a PS3 package without SOURCE-ps3.txt is refused with --ps3-commit',
+          refused(checked(with_vulkan, None, None, None, None, None, 'a' * 40), 'no SOURCE-ps3.txt'), True)
+    ps3_source = ('SOURCE-ps3.txt', f'ps3{NL}{ps3_repository} at commit {"a" * 40},{NL}'.encode(), p.PLAIN)
+    sourced_ps3 = release(release(folder / 'mac-ps3-sourced', mac_host, system='macos-arm64'),
+                          mac_core + vulkan + [ps3_source], system='macos-arm64', package='ps3')
+    check('a SOURCE-ps3.txt that names the commit is accepted with --ps3-commit',
+          checked(sourced_ps3, None, None, None, None, None, 'a' * 40), 'accepted')
+    check('a SOURCE-ps3.txt that names another commit is refused with --ps3-commit',
+          refused(checked(sourced_ps3, None, None, None, None, None, 'd' * 40), 'SOURCE-ps3.txt', 'd' * 40), True)
+    check('a macOS PS3 package without MoltenVK is refused',
+          refused(checked(release(release(folder / 'mac-ps3-bare', mac_host, system='macos-arm64'), mac_core,
+                                  system='macos-arm64', package='ps3')), 'libMoltenVK.dylib'), True)
+    check('a release without the PS3 package is refused with --ps3-commit',
+          refused(checked(folder / 'good', None, None, None, None, None, 'a' * 40), 'no ps3 package'), True)
+    check('a host package that holds parallel-ps3 is refused',
+          refused(checked(release(folder / 'ps3-together', mac_host + mac_core[:1], system='macos-arm64')),
+                  'parallel_ps3_libretro.dylib', 'of its own'), True)
     try:
         p.write_zip(folder / 'bad.zip', [('../outside', b'x', p.PLAIN)])
         check('the packer refuses an unsafe name', 'written', 'refused')

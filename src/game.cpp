@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -83,10 +84,12 @@ bool OnRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength)
 }
 
 // The controller each console's core takes for a DualShock: SwanStation's analog controller, and
-// LRPS2's DualShock 2, which it names RETRO_DEVICE_JOYPAD (pcsx2/PAD/PAD.c,
-// retro_set_controller_port_device) and reads the sticks and pressure-sensitive buttons of.
+// RETRO_DEVICE_JOYPAD, which LRPS2 takes for a DualShock 2 (pcsx2/PAD/PAD.c,
+// retro_set_controller_port_device) and parallel-ps3 for a DualShock 3 (rpcs3/libretro/
+// libretro_input.c, libretro_input_set_controller), each reading its sticks and pressure-sensitive
+// buttons.
 constexpr unsigned kDualShock = RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 0);
-constexpr unsigned kDualShock2 = RETRO_DEVICE_JOYPAD;
+constexpr unsigned kJoypad = RETRO_DEVICE_JOYPAD;
 constexpr int64_t kCardSaveMs = 5000;
 constexpr size_t kPathBytes = 3 * 32767 + 1;
 // The BIOS image sizes SwanStation loads: PS1, PS2 and PS3 (src/core/bios.h, BIOS_SIZE*).
@@ -181,6 +184,17 @@ constexpr ForcedOption kPs2ForcedOptions[] = {
     {"pcsx2_shared_memory_cards", "disabled"}, {"pcsx2_renderer", "Auto"},     {"pcsx2_multitap", "disabled"},
     {"pcsx2_usb_camera", "disabled"},          {"pcsx2_dev9_eth", "disabled"}, {"pcsx2_dev9_hdd", "disabled"},
     {"pcsx2_dev9_hdd_size", "40 GiB"},         {"pcsx2_vr_mode", "disabled"},  {"pcsx2_vr_depth", "100%"}};
+// parallel-ps3 options the host sets itself and does not list (docs/ps3.md "What the protocol
+// gains"):
+// - the renderer, Vulkan, which with no Vulkan context from the host draws on a Vulkan device of the
+//   core's own and hands each frame over in memory (rpcs3/libretro/libretro_core.cpp, retro_init);
+//   its OpenGL renderer needs OpenGL 4.5, which macOS does not have, and Null draws nothing;
+// - the network, PSN and UPnP, which open connections to the internet, to RPCS3's RPCN server and
+//   to the router: the host must open no network connection (protocol.md "Network").
+constexpr ForcedOption kPs3ForcedOptions[] = {{"rpcs3_renderer", "vulkan"},
+                                              {"rpcs3_network_enabled", "disabled"},
+                                              {"rpcs3_psn_status", "disabled"},
+                                              {"rpcs3_upnp", "disabled"}};
 // LRPS2 options it reads only when the game is loaded, though their titles have no "(Restart)":
 // the BIOS (libretro/main.c, check_variables, under first_run).
 constexpr const char* kPs2StartOnlyOptions[] = {"pcsx2_bios"};
@@ -193,21 +207,34 @@ struct KnownCore {
   Console console;
 };
 constexpr KnownCore kKnownCores[] = {
-    {"SwanStation", Console::kPs1}, {"SwanStation Debug", Console::kPs1}, {"ParaLLEl PS2", Console::kPs2}};
+    {"SwanStation", Console::kPs1},
+    {"SwanStation Debug", Console::kPs1},
+    {"ParaLLEl PS2", Console::kPs2},
+    {"ParaLLEl PS3", Console::kPs3}};
 
 // What LRPS2 logs when it finds no BIOS (libretro/main.c, retro_load_game, at LRPS2_COMMIT;
 // docs/ps2.md "The BIOS").
 constexpr char kPs2NoBios[] = "Could not find any valid PS2 BIOS File in \"";
+// How parallel-ps3 ends a boot that needs firmware when none is installed, or a newer one than is
+// installed: "RPCS3: booting <path> failed: firmware_missing" or "...: firmware_version"
+// (rpcs3/libretro/libretro_core.cpp, do_boot_game, at PS3_COMMIT; docs/ps3.md "The firmware").
+constexpr char kPs3BootFailed[] = "RPCS3: booting ";
+constexpr char kPs3NoFirmware[] = " failed: firmware_missing";
+constexpr char kPs3OldFirmware[] = " failed: firmware_version";
 
 bool Listed(const char* const* list, size_t count, const std::string& key) {
   return std::find(list, list + count, key) != list + count;
 }
 
 const ForcedOption* Forced(Console console, const std::string& key) {
-  if (console != Console::kPs2) return nullptr;
-  for (const ForcedOption& option : kPs2ForcedOptions) {
-    if (key == option.key) return &option;
-  }
+  const auto find = [&](const auto& list) -> const ForcedOption* {
+    for (const ForcedOption& option : list) {
+      if (key == option.key) return &option;
+    }
+    return nullptr;
+  };
+  if (console == Console::kPs2) return find(kPs2ForcedOptions);
+  if (console == Console::kPs3) return find(kPs3ForcedOptions);
   return nullptr;
 }
 
@@ -361,7 +388,11 @@ std::optional<StateFileHeader> ReadStateHeader(std::string_view file) {
   return header;
 }
 
-uint32_t ConsoleNumber(Console console) { return console == Console::kPs2 ? 2 : 1; }
+uint32_t ConsoleNumber(Console console) {
+  if (console == Console::kPs2) return 2;
+  if (console == Console::kPs3) return 3;
+  return 1;
+}
 
 // A state file's write or read, on a thread of its own (RunFileWork).
 struct FileWork {
@@ -467,22 +498,20 @@ bool Game::LoadCore(std::string& error) {
   for (const char* name : required) {
     if (!library_.Symbol(name)) {
       error = std::string("The core has no ") + name + ".";
-      library_.Close();
       return false;
     }
   }
   if (Get<unsigned (*)()>("retro_api_version")() != RETRO_API_VERSION) {
     error = "The core is not a libretro version 1 core.";
-    library_.Close();
     return false;
   }
   retro_system_info info{};
   Get<void (*)(retro_system_info*)>("retro_get_system_info")(&info);
   for (const KnownCore& known : kKnownCores) {
     if (info.library_name && std::strcmp(info.library_name, known.name) == 0 && known.console != config_.console) {
-      error = std::string("The core is ") + known.name + ", which is not for " +
-              (config_.console == Console::kPs2 ? "PS2" : "PS1") + " games.";
-      library_.Close();
+      std::string console = ConsoleName(config_.console);
+      for (char& letter : console) letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+      error = std::string("The core is ") + known.name + ", which is not for " + console + " games.";
       return false;
     }
   }
@@ -498,10 +527,15 @@ void Game::Begin() {
 }
 
 void Game::Run() {
-  g_game = this;
-  RunGame();
-  g_game = nullptr;
+  std::thread core([this] {
+    g_game = this;
+    RunGame();
+    g_game = nullptr;
+  });
+  core.join();
+  const int64_t unloading = NowMs();
   library_.Close();
+  std::fprintf(stderr, "[host] The core was unloaded in %lld ms.\n", static_cast<long long>(NowMs() - unloading));
   std::lock_guard<std::mutex> lock(mutex_);
   finished_ = true;
   finished_signal_.notify_all();
@@ -538,12 +572,17 @@ void Game::RunGame() {
   }
 
   retro_game_info game{config_.disc.c_str(), nullptr, 0, nullptr};
+  const bool ps1 = config_.console == Console::kPs1;
   const bool ps2 = config_.console == Console::kPs2;
+  const bool ps3 = config_.console == Console::kPs3;
   if (ps2) LimitPs2ResolutionBeforeLoad();
   if (!Get<bool (*)(const retro_game_info*)>("retro_load_game")(&game)) {
     DropGpu();
     Get<void (*)()>("retro_deinit")();
-    if (ps2 && ps2_bios_missing_) Finish("No PS2 BIOS was found.", "bios");
+    if (ps3 && ps3_firmware_missing_) Finish("No PS3 firmware is installed.", "bios");
+    else if (ps3 && ps3_firmware_old_) Finish("The installed PS3 firmware is too old for this game.", "bios");
+    else if (ps3) Finish("The core could not start the game.", "core");
+    else if (ps2 && ps2_bios_missing_) Finish("No PS2 BIOS was found.", "bios");
     else if (ps2) Finish("The core could not start the game.", "core");
     else if (!UsesBios()) Finish("No PS1 BIOS was found.", "bios");
     else Finish("The disc could not be read.", "disc");
@@ -553,7 +592,7 @@ void Game::RunGame() {
     gpu_.reset();
     early_gpu_ = false;
   }
-  if (!ps2 && (disc_missing_ || !UsesBios())) {
+  if (ps1 && (disc_missing_ || !UsesBios())) {
     DropGpu();
     Get<void (*)()>("retro_unload_game")();
     Get<void (*)()>("retro_deinit")();
@@ -902,10 +941,11 @@ bool Game::Environment(unsigned command, void* data) {
         const std::string text = definition->desc ? definition->desc : definition->key;
         option.title = ClipUtf8(text, kTextBytes);
         const bool ps1 = config_.console == Console::kPs1;
+        const bool ps2 = config_.console == Console::kPs2;
         const ForcedOption* forced = Forced(config_.console, option.key);
         option.restart = (text.size() >= 9 && text.compare(text.size() - 9, 9, "(Restart)") == 0) ||
                          (ps1 && Listed(kStartOnlyOptions, std::size(kStartOnlyOptions), option.key)) ||
-                         (!ps1 && Listed(kPs2StartOnlyOptions, std::size(kPs2StartOnlyOptions), option.key));
+                         (ps2 && Listed(kPs2StartOnlyOptions, std::size(kPs2StartOnlyOptions), option.key));
         option.fixed = forced || (ps1 && Listed(kFixedOptions, std::size(kFixedOptions), option.key));
         for (const retro_core_option_value* value = definition->values;
              value != definition->values + RETRO_NUM_CORE_OPTION_VALUES_MAX && value->value; ++value) {
@@ -1155,6 +1195,9 @@ void Game::Log(int level, const char* text) {
   const std::string_view message = LogMessage(text);
   if (config_.console == Console::kPs2) {
     if (StartsWith(message, kPs2NoBios)) ps2_bios_missing_ = true;
+  } else if (config_.console == Console::kPs3) {
+    if (StartsWith(message, kPs3BootFailed) && EndsWith(message, kPs3NoFirmware)) ps3_firmware_missing_ = true;
+    if (StartsWith(message, kPs3BootFailed) && EndsWith(message, kPs3OldFirmware)) ps3_firmware_old_ = true;
   } else {
     LogPs1(message);
   }
@@ -1217,7 +1260,7 @@ Json Game::Status() const {
                     {"progressPercent", nullptr},
                     {"options", std::move(options)},
                     {"cardUnreadable", card_unreadable_.load()},
-                    {"console", config_.console == Console::kPs2 ? "ps2" : "ps1"}};
+                    {"console", ConsoleName(config_.console)}};
   if (core_identity_) {
     status.emplace_back("core", JsonObject{{"name", core_identity_->first}, {"version", core_identity_->second}});
   } else {
@@ -1372,7 +1415,15 @@ void Game::SetAspect(const retro_game_geometry& geometry) {
   }
 }
 
-unsigned Game::PadDevice() const { return config_.console == Console::kPs2 ? kDualShock2 : kDualShock; }
+unsigned Game::PadDevice() const { return config_.console == Console::kPs1 ? kDualShock : kJoypad; }
+
+const char* ConsoleName(Console console) {
+  if (console == Console::kPs2) return "ps2";
+  if (console == Console::kPs3) return "ps3";
+  return "ps1";
+}
+
+int64_t FirstFrameLimitMs(Console console) { return console == Console::kPs3 ? 600000 : 60000; }
 
 bool Game::UsesBios() const {
   if (bios_found_) return true;

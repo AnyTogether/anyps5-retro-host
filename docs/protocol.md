@@ -21,8 +21,8 @@ way as a PS1 game, on LRPS2 with the player's own BIOS ([ps2.md](ps2.md)).
 hands it, so two hosts given the same inputs run the same frames (see
 [Lockstep](#lockstep)). `gamePerformance` adds how fast the game really
 runs and which GPU draws it, so a launcher can choose settings the PC keeps
-up with. PS3 is a later capability (see
-[Capabilities](#capabilities)). How a match would use lockstep, joining a
+up with. The `ps3` capability starts a PS3 game on parallel-ps3 with the
+player's own firmware ([ps3.md](ps3.md)). How a match would use lockstep, joining a
 running game from a state, rollback and how a match reaches the other player
 are part of [netplay.md](netplay.md)'s proposal, which the maintainers have
 not agreed on yet.
@@ -37,6 +37,8 @@ The words MUST, MUST NOT and SHOULD are used as in RFC 2119.
 | `anyps5-retro-host` | GPL-2.0-or-later |
 | SwanStation (the PS1 core) | GPL-3.0, [libretro/swanstation](https://github.com/libretro/swanstation), modified by the host's patches in [`cores/patches`](../cores/patches) |
 | LRPS2 (the PS2 core, capability `ps2`) | GPL-3.0, [libretro/parallel-ps2](https://github.com/libretro/parallel-ps2), modified by the host's patches in [`cores/patches`](../cores/patches) |
+| parallel-ps3 (the PS3 core, capability `ps3`) | GPL-2.0-only, [libretro-fork/parallel-ps3](https://github.com/libretro-fork/parallel-ps3) with the commits that make it build, and draw on its own Vulkan device, on every system, from [B-Howell/parallel-ps3](https://github.com/B-Howell/parallel-ps3) ([ps3.md](ps3.md) "The core") |
+| MoltenVK (in the macOS PS3 package) | Apache-2.0, [KhronosGroup/MoltenVK](https://github.com/KhronosGroup/MoltenVK), unmodified |
 
 The launcher never links the host or a core, and shares no code with the
 host. A launcher MAY copy code from this document or the fixtures. Each host
@@ -202,8 +204,10 @@ changes nothing in those checks.
   directories. `<version>` is the host's release, as in [`welcome`](#welcome).
 - A core that not every player needs ships in a **core package** of its own,
   `anyps5-retro-host-<version>-<os>-<arch>-<core>.zip` with its `.files`, in
-  the same release. Today that is only `lrps2`, which holds LRPS2
-  (`pcsx2_libretro`) for a host with `ps2`. A core package holds its core
+  the same release: `lrps2`, which holds LRPS2 (`pcsx2_libretro`) for a
+  host with `ps2`, and `ps3`, which holds parallel-ps3
+  (`parallel_ps3_libretro`) for a host with `ps3` and, for macOS, MoltenVK
+  (`libMoltenVK.dylib`) beside it ([ps3.md](ps3.md) "Releases"). A core package holds its core
   library, `SOURCE-<core>.txt` and its licences under `licenses/<core>-`. No
   file in it has the name of a file in the host package, so both unpack into
   one folder. A release has a core package for every system or for none, and
@@ -238,7 +242,11 @@ changes nothing in those checks.
   for each `start`, so a PS2 game started on a host that was started for a
   PS1 game loads LRPS2 too. A core library that no checked `.files` lists
   is never given to the host. A launcher offers PS2 games only when the LRPS2
-  package is installed and the host lists `ps2`.
+  package is installed and the host lists `ps2`, and PS3 games only when the
+  `ps3` package is installed and the host lists `ps3`. parallel-ps3 needs
+  macOS 14 or later while the host runs on macOS 11, so on an older macOS a
+  launcher does not offer the `ps3` package and says why ([ps3.md](ps3.md)
+  "macOS").
 - *Minimum version*: each launcher release has a minimum host version built
   in. It does not use an older host, even a signed one, so an old signed
   host with a known fault cannot be put back in its place.
@@ -553,9 +561,9 @@ the game on its own while the launcher thinks it is in lockstep.
 | `saveStates` | [Save states](#savestate-and-loadstate) for PS1 and PS2 games, for one player: `start.states` and the methods `saveState` and `loadState` |
 | `ps2ResolutionLimits` | A PS2 game's internal resolution (`pcsx2_upscale_multiplier`) is limited to what the host can pass on, as PS1's is ([`status`](#status)). A launcher offers a PS2 internal resolution only to a host that lists it: a `ps2` host without it gives LRPS2 the value as given, and a frame larger than 8192 × 8192 ends the game with `frameTooLarge` |
 | `gamePerformance` | `performance` and `gpu` in [`status`](#status): how fast the game ran over the last 5 seconds of play, and the OpenGL context that draws it |
+| `ps3` | PS3 games: `console` `"ps3"` in [`start`](#start) and in [`status`](#status), with the same methods and ports as PS1 but lockstep, and `saveState` and `loadState` answer `false` ([ps3.md](ps3.md)). A host that lists `ps3` also lists `ps2` |
 
-Later versions add capabilities such as PS3;
-[netplay.md](netplay.md) proposes more for PS1 online play.
+[netplay.md](netplay.md) proposes more capabilities for PS1 online play.
 
 ### call and reply
 
@@ -716,7 +724,8 @@ whether or not a game is loaded. With a valid argument and no game loaded,
 ### start
 
 Loads and starts a PS1 game, or, with the `ps2` capability and `console`
-`"ps2"`, a PS2 game.
+`"ps2"`, a PS2 game, or, with the `ps3` capability and `console` `"ps3"`, a
+PS3 game.
 
 ```json
 {"core":"C:\\Users\\p\\AppData\\Roaming\\AnyPS5\\retro-host\\swanstation_libretro.dll",
@@ -729,15 +738,15 @@ Loads and starts a PS1 game, or, with the `ps2` capability and `console`
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `console` | string, optional | Capability `ps2`: `"ps1"` (the default) or `"ps2"`. Any other value is an `argument` error. The launcher MUST NOT send it to a host without `ps2` |
-| `core` | path | The SwanStation library the launcher checked; for a PS2 game, LRPS2 (`pcsx2_libretro`) |
-| `disc` | path | A `.cue`, `.chd`, `.pbp` or `.m3u` file; for a PS2 game a `.iso`, `.chd`, `.cso`, `.zso`, `.cue` or `.elf` file, and no `.m3u` |
-| `system` | path | The core's system directory (BIOS files). LRPS2 looks for the PS2 BIOS in `pcsx2/bios` in it ([ps2.md](ps2.md) "The BIOS") |
+| `console` | string, optional | Capability `ps2`: `"ps1"` (the default) or `"ps2"`; capability `ps3`: also `"ps3"`. Any other value is an `argument` error. The launcher MUST NOT send it to a host without `ps2`, nor `"ps3"` to a host without `ps3` |
+| `core` | path | The SwanStation library the launcher checked; for a PS2 game, LRPS2 (`pcsx2_libretro`); for a PS3 game, parallel-ps3 (`parallel_ps3_libretro`) |
+| `disc` | path | A `.cue`, `.chd`, `.pbp` or `.m3u` file; for a PS2 game a `.iso`, `.chd`, `.cso`, `.zso`, `.cue` or `.elf` file, and no `.m3u`; for a PS3 game a disc image (`.iso`), the `PS3_DISC.SFB` of a disc folder, a game's `EBOOT.BIN`, or a `.self` or `.elf` program ([ps3.md](ps3.md) "Games") |
+| `system` | path | The core's system directory (BIOS files). LRPS2 looks for the PS2 BIOS in `pcsx2/bios` in it ([ps2.md](ps2.md) "The BIOS"). parallel-ps3 keeps everything in `parallel-ps3` in it: the installed firmware, the console's hard disk with the games' saves, and its caches, and installs the firmware from a `PS3UPDAT.PUP` the launcher put there ([ps3.md](ps3.md) "The firmware") |
 | `saves` | path | Where memory cards are kept; the host creates it if needed. Memory card 1 is the file `<disc's name without its extension>.srm` in it, as libretro frontends name it, and is checked for changes every 5 seconds between frames, also while paused, and written whenever the game ends: to a file beside it, flushed to the disk, then renamed over it, so a crash or power cut leaves the old card or the new one. A card file the host cannot read is left as it is and never written over, and `status.cardUnreadable` is `true`. A game started with `lockstep` neither reads nor writes the file ([Lockstep](#lockstep), "The memory card") |
 | `options` | object of strings, optional | Core option values saved by the player, by key, including the internal resolution (`swanstation_GPU_ResolutionScale`, and for a PS2 game `pcsx2_upscale_multiplier`). Unknown keys and values are ignored |
-| `initialDisc` | integer 0 to 127, optional | Only for an `.m3u`: the index of the playlist entry to insert at boot. With any other `disc`, and for a PS2 game, it is an `argument` error |
+| `initialDisc` | integer 0 to 127, optional | Only for an `.m3u`: the index of the playlist entry to insert at boot. With any other `disc`, and for a PS2 or PS3 game, it is an `argument` error |
 | `states` | path, optional | Capability `saveStates`: the folder where this game's save states are kept ([saveState and loadState](#savestate-and-loadstate)). The host creates it on the first save, and writes nothing else in it. Without it, `saveState` and `loadState` are `argument` errors. The launcher MUST NOT send it to a host without `saveStates` |
-| `lockstep` | object, optional | Capability `ps1Lockstep`: the game starts in [lockstep](#lockstep), as the `lockstep` method's argument says, on the host's empty memory card rather than the player's, and runs not even its first frame before a `step`. For a PS2 game it is an `argument` error |
+| `lockstep` | object, optional | Capability `ps1Lockstep`: the game starts in [lockstep](#lockstep), as the `lockstep` method's argument says, on the host's empty memory card rather than the player's, and runs not even its first frame before a `step`. For a PS2 or PS3 game it is an `argument` error |
 
 A PS2 game's memory card is the core's own: LRPS2 keeps card 1 as `<disc's
 name without its extension>.ps2` in `saves`. When the file is missing it
@@ -757,8 +766,19 @@ nothing with VR off), whatever `options` says, and leaves them out of
 `status.options` ([ps2.md](ps2.md) "What the protocol gains").
 `pcsx2_bios` has `restart` `true`: LRPS2 reads it only when it loads a game.
 
+A PS3 game keeps its saves on the console's own hard disk, which parallel-ps3
+keeps in `parallel-ps3` in `system`, so the memory card rules above do not
+cover it either. The host gives parallel-ps3 fixed values for
+`rpcs3_renderer` (`vulkan`: with no Vulkan context from the host the core
+draws on a Vulkan device of its own and hands each frame over in memory),
+`rpcs3_network_enabled`, `rpcs3_psn_status` and `rpcs3_upnp` (all
+`disabled`, so it opens no network connection; see "Network" above),
+whatever `options` says, and leaves them out of `status.options`
+([ps3.md](ps3.md) "What the protocol gains").
+
 The host knows the `library_name` of the cores it is built with: `SwanStation`
-and `SwanStation Debug` for PS1, `ParaLLEl PS2` for PS2. A core that reports
+and `SwanStation Debug` for PS1, `ParaLLEl PS2` for PS2, `ParaLLEl PS3` for
+PS3. A core that reports
 one of them for the other console (for example LRPS2 with `console` `"ps1"`)
 ends the game with `errorCode` `core` and `status.core` `null`, before the
 host gives it the game or any option. The host does not judge any other name.
@@ -811,7 +831,7 @@ No argument. Returns `null` when no game is loaded, or:
 | `progressLabel` | string or null | What is loading right now, while there is something to show |
 | `progressPercent` | integer 0 to 100, or null | How far it is, when known |
 | `options` | object | Each core option the player can change now, by key |
-| `console` | string | Capability `ps2`: `"ps1"` or `"ps2"`, as the game was started. A host without `ps2` sends none |
+| `console` | string | Capability `ps2`: `"ps1"` or `"ps2"`, and with `ps3` also `"ps3"`, as the game was started. A host without `ps2` sends none |
 | `cardUnreadable` | boolean | Memory card 1's file is there but the host could not read it as a card (for example, it is not the core's card size), so it is left as it is and this game's saves are not written anywhere; the launcher can tell the player so. A launcher treats a status without this field as `false` |
 | `core` | object or null | Capability `coreIdentity`: the core the game loaded, or `null` until it is loaded and when it could not be (`errorCode` `core`). It stays once the game has ended. See below |
 | `timing` | object or null | Capability `gameTiming`: the frame rate the host paces the game to and the console's region, or `null` until the core has loaded the game and when it did not (a game that ended with `bios`, `disc` or `core` before its first frame). It stays once the game has ended. See below |
@@ -822,7 +842,7 @@ No argument. Returns `null` when no game is loaded, or:
 | `errorCode` | Meaning |
 | --- | --- |
 | `""` | The game has not ended, or ended without an error (it was stopped) |
-| `bios` | No BIOS was found in `system`, the way the core looks for one. A file the core takes as a BIOS but that is damaged shows as `didNotStart` instead. For a PS2 game: LRPS2 found no file it takes as a PS2 BIOS in `pcsx2/bios`, and any other failed load is `core` |
+| `bios` | No BIOS was found in `system`, the way the core looks for one. A file the core takes as a BIOS but that is damaged shows as `didNotStart` instead. For a PS2 game: LRPS2 found no file it takes as a PS2 BIOS in `pcsx2/bios`, and any other failed load is `core`. For a PS3 game: parallel-ps3 refused to boot the game because no firmware is installed in `parallel-ps3` (`error` "No PS3 firmware is installed.") or because the installed one is older than the game needs ("The installed PS3 firmware is too old for this game."), and any other failed load is `core` |
 | `disc` | The disc, or a file it names, could not be read |
 | `core` | The core could not be loaded, or failed while loading or running the game |
 | `stalled` | The game stopped producing frames (see [Timeouts](#timeouts)) |
@@ -1500,7 +1520,7 @@ not counted.
 | What | Limit | `error` | `errorCode` |
 | --- | --- | --- | --- |
 | A running game's core produces no frame after its first one | 10 s | "The emulator stopped responding." | `stalled` |
-| A game publishes its first frame after `start` | 60 s | "The game did not start." | `didNotStart` |
+| A game publishes its first frame after `start` | 60 s; 10 minutes for a PS3 game, whose first start installs the firmware and compiles the game's code before it draws ([ps3.md](ps3.md) "Starting a game") | "The game did not start." | `didNotStart` |
 
 A frame here is a call of the core's video callback. A duplicate frame
 (libretro passes no pixels because nothing changed) counts as a frame, though

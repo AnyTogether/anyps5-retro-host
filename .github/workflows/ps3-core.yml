@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2026 AnyPS5 Desktop contributors
+#
+# Builds parallel-ps3 (PS3, capability ps3, docs/ps3.md) at PS3_COMMIT with the core's own CI
+# scripts on Windows, Linux and macOS arm64, and runs it through the host with no firmware: it must
+# load, report its name and ps3, and end the game with errorCode bios (docs/ps3.md "The firmware").
+# A whole core build takes about an hour, so each system's core is kept in the Actions cache under
+# PS3_COMMIT and PS3_BUILD and built again only when either changes.
+name: ps3-core
+# release.yml calls it too, for the cores its PS3 packages hold.
+on: [push, pull_request, workflow_call]
+concurrency:
+  group: ${{ github.workflow }}-ps3-core-${{ github.ref }}
+permissions:
+  contents: read
+env:
+  PS3_REPOSITORY: https://github.com/B-Howell/parallel-ps3.git
+  PS3_COMMIT: 0e8b620ac31f759d0c6f6e7e89bf53e557033785
+  # The upstream libretro-fork/parallel-ps3 commit PS3_COMMIT is built on (docs/ps3.md "The core").
+  PS3_BASE: b5be01e58dc7c18a1e499a71653c848a1a39c375
+  # Raised whenever the build steps below change, so the cached cores are built again.
+  PS3_BUILD: '1'
+jobs:
+  core:
+    name: core (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux-x64
+            os: ubuntu-24.04
+            file: parallel_ps3_libretro.so
+            host: build/anyps5-retro-host
+            ring-access: build/ring_access.so
+            python: python3
+          - system: windows-x64
+            os: windows-2025
+            file: parallel_ps3_libretro.dll
+            host: build/Release/anyps5-retro-host.exe
+            ring-access: build/Release/ring_access.dll
+            python: python
+          - system: macos-arm64
+            os: macos-15
+            file: parallel_ps3_libretro.dylib
+            host: build/anyps5-retro-host
+            ring-access: build/ring_access.so
+            python: python3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          submodules: true
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ps3-out
+          key: ps3-core-${{ matrix.system }}-${{ env.PS3_COMMIT }}-${{ env.PS3_BUILD }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Fetch parallel-ps3, its submodules on GitHub as its buildbot fetches them
+        run: |
+          git init -q ps3
+          git -C ps3 config core.autocrlf false
+          git -C ps3 fetch -q --depth 1 "$PS3_REPOSITORY" "$PS3_COMMIT"
+          git -C ps3 checkout -q FETCH_HEAD
+          sed -i.orig 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
+          rm ps3/.gitmodules.orig
+          git -C ps3 submodule -q sync
+      - if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        name: Build in the core's own image with its own script
+        run: |
+          mkdir -p ps3-out
+          docker pull --quiet rpcs3/rpcs3-ci-jammy:2.1
+          docker run -v "$PWD/ps3:/rpcs3" -v "$PWD/ps3-out:/root/artifacts" --env-file ps3/.ci/docker.env \
+            -e ARTDIR=/root/artifacts -e COMPILER=clang -e KEEP_SYMBOLS=0 \
+            rpcs3/rpcs3-ci-jammy:2.1 /rpcs3/.ci/build-libretro.sh
+          sudo chown -R "$(id -u):$(id -g)" ps3-out
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
+        with:
+          msystem: clang64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-llvm mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-opencv base-devel git p7zip
+      - if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        name: Build under clang64 with the core's own script
+        shell: msys2 {0}
+        run: |
+          cd ps3
+          KEEP_SYMBOLS=0 .ci/build-windows-clang-libretro.sh
+          mkdir -p ../ps3-out
+          cp artifacts/parallel_ps3_libretro.dll ../ps3-out/
+      - if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'macOS'
+        name: Build with Xcode 16.0, the buildbot's, and the core's own script
+        env:
+          ARCH: arm64
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.0.app
+          cd ps3
+          .ci/build-macos-libretro.sh
+          mkdir -p ../ps3-out
+          cp parallel_ps3_libretro.dylib ../ps3-out/
+          cp deps-macos-arm64/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib ../ps3-out/
+          cp deps-macos-arm64/MoltenVK/LICENSE ../ps3-out/MoltenVK-LICENSE
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ps3-out
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: What the core needs at load time
+        run: |
+          ls -l ps3-out
+          case "$RUNNER_OS" in
+            Linux) readelf -d ps3-out/${{ matrix.file }} | grep NEEDED ;;
+            macOS) otool -L ps3-out/${{ matrix.file }}; otool -l ps3-out/${{ matrix.file }} | grep -A2 LC_RPATH || true ;;
+            Windows) objdump -p ps3-out/${{ matrix.file }} | grep 'DLL Name' || true ;;
+          esac
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ps3-core-${{ matrix.system }}
+          path: ps3-out
+          if-no-files-found: error
+      # The libraries clang64 links into the Windows core statically, whose licences the PS3 package
+      # carries (docs/ps3.md "Releases"): what each package installs under share/licenses.
+      - if: runner.os == 'Windows'
+        name: The licences of the clang64 libraries in the Windows core
+        shell: msys2 {0}
+        run: |
+          mkdir -p ps3-licences
+          for package in libc++ libunwind zlib zstd libwinpthread; do
+            pacman -Ql "mingw-w64-clang-x86_64-$package" | awk '$2 ~ /\/share\/licenses\/.+[^\/]$/ { print $2 }' > files.txt
+            test -s files.txt || { echo "mingw-w64-clang-x86_64-$package installs no licence"; exit 1; }
+            while read -r file; do cp "$file" "ps3-licences/$package-$(basename "$file")"; done < files.txt
+          done
+          ls -l ps3-licences
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ps3-licences-${{ matrix.system }}
+          path: ps3-licences
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 libegl-mesa0 libvulkan1 mesa-vulkan-drivers
+      # The host, the core and (on macOS) MoltenVK go into one folder, as a release's packages unpack,
+      # so the macOS core must find libMoltenVK.dylib through the host's run path. On Windows the
+      # host loads libraries only from its folder and System32, where a GPU driver puts
+      # vulkan-1.dll, so the test's loader, and lavapipe with the libraries it needs, go into that
+      # folder too, with a driver file that names lavapipe there. The runner runs as an
+      # administrator, and the loader then takes drivers only from the registry, so the file is
+      # registered there (on the runner only).
+      # The runners have no GPU. The core needs a Vulkan driver before it looks at the game, so the
+      # test gets Mesa's software one (lavapipe): Ubuntu's above, MSYS2's signed packages on Windows
+      # (installed after the build, so the core is built as without them), and on macOS MoltenVK
+      # over the runner's Metal device. Nothing ships them but MoltenVK (docs/ps3.md "Drawing").
+      - if: runner.os == 'Windows'
+        name: Mesa's Vulkan driver (lavapipe) and the Vulkan loader from MSYS2
+        shell: msys2 {0}
+        run: |
+          pacman -S --noconfirm --needed mingw-w64-clang-x86_64-vulkan-loader mingw-w64-clang-x86_64-mesa
+          ls /clang64/share/vulkan/icd.d/
+          mkdir -p vk-runtime
+          cat /clang64/share/vulkan/icd.d/lvp_icd.x86_64.json
+          lvp=/clang64/bin/vulkan_lvp.dll
+          test -f "$lvp"
+          for dll in /clang64/bin/vulkan-1.dll "$lvp"; do
+            cp "$dll" vk-runtime/
+            ldd "$dll" | awk '$3 ~ /^\/clang64\// { print $3 }' | xargs -r cp -t vk-runtime/
+          done
+          name="$(basename "$lvp")"
+          echo "{\"file_format_version\": \"1.0.0\", \"ICD\": {\"library_path\": \"./$name\", \"api_version\": \"1.3.0\"}}" > vk-runtime/lvp_icd.json
+          cat vk-runtime/lvp_icd.json
+          ls vk-runtime
+      - name: Build the host
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+      - name: parallel-ps3 through the host with no firmware
+        run: |
+          mkdir -p unpacked
+          cp "${{ matrix.host }}" "${{ matrix.ring-access }}" ps3-out/* unpacked/
+          if [ -d vk-runtime ]; then
+            cp vk-runtime/* unpacked/
+            MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'               /v "$(cygpath -w "$PWD/unpacked/lvp_icd.json")" /t REG_DWORD /d 0 /f
+            export VK_LOADER_DEBUG=error,warn,driver
+          fi
+          ${{ matrix.python }} tests/ps3_core.py --host "unpacked/$(basename "${{ matrix.host }}")" --core unpacked/${{ matrix.file }} --log build/ps3-core.log --core-identity-out "build/ps3-core-identity-${{ matrix.system }}.json"
+      - if: always()
+        run: tail -300 build/ps3-core.log || true
+      - if: failure() && runner.os == 'macOS'
+        name: The host's crash report
+        run: |
+          report="$(ls -t ~/Library/Logs/DiagnosticReports/anyps5-retro-host* 2>/dev/null | head -n 1)"
+          if [ -n "$report" ]; then head -c 60000 "$report"; else echo "no crash report"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ps3-core-identity-${{ matrix.system }}
+          path: build/ps3-core-identity-${{ matrix.system }}.json
+          if-no-files-found: error

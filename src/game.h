@@ -48,8 +48,17 @@ struct FrameLimit {
 };
 
 // The console a game is for (protocol.md "start", console): PS1 on SwanStation, or, with the
-// capability ps2, PS2 on LRPS2 (docs/ps2.md).
-enum class Console { kPs1, kPs2 };
+// capability ps2, PS2 on LRPS2 (docs/ps2.md), or, with the capability ps3, PS3 on parallel-ps3
+// (docs/ps3.md).
+enum class Console { kPs1, kPs2, kPs3 };
+
+// "ps1", "ps2" or "ps3", as protocol.md's start.console and status.console name the console.
+const char* ConsoleName(Console console);
+
+// How long a game of this console has to publish its first frame before it ends with didNotStart
+// (protocol.md "Timeouts"): a minute, and for PS3 ten, since a PS3 game's first start installs the
+// player's firmware and compiles the game's code before it draws (docs/ps3.md "Starting a game").
+int64_t FirstFrameLimitMs(Console console);
 
 // How a game in lockstep runs (protocol.md "lockstep"): one frame per step the launcher sends, a
 // sync message every check frames with the hashes asked for, and, when paced, no faster than the
@@ -202,6 +211,7 @@ class Game {
   // before the first one), and whether the first frame has been published.
   int64_t QuietMs() const;
   bool Ready() const;
+  Console GameConsole() const { return config_.console; }
 
   // Called by the libretro callbacks; public only for them.
   bool Environment(unsigned command, void* data);
@@ -293,6 +303,11 @@ class Game {
   PixelFormat format_;
   GameEvents& events_;
   AudioOutput& audio_;
+  // Closed by the game's thread (thread_) once the thread it ran the core on has ended: that thread
+  // must end with the core still loaded, since the system runs the core's thread-local destructors
+  // as it ends (Windows' fiber-local storage callbacks, pthread key destructors), and the control
+  // thread does not wait for the unload. A thread that unloaded the core and then ended crashed in
+  // parallel-ps3's callback (docs/host.md, the Game thread).
   Library library_;
   std::thread thread_;
 
@@ -385,6 +400,11 @@ class Game {
   // LRPS2 said it found no PS2 BIOS in its folder of the system directory (docs/ps2.md "The
   // BIOS"). It may log from threads of its own.
   std::atomic<bool> ps2_bios_missing_{false};
+  // parallel-ps3 said the game cannot boot without the PS3's firmware, none being installed in its
+  // folder of the system directory (docs/ps3.md "The firmware").
+  std::atomic<bool> ps3_firmware_missing_{false};
+  // parallel-ps3 said the installed firmware is older than the game needs.
+  std::atomic<bool> ps3_firmware_old_{false};
   // The libretro device a controller port with a controller in is given.
   unsigned PadDevice() const;
   std::string card_;

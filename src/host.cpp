@@ -20,7 +20,6 @@ namespace {
 constexpr int64_t kMaxId = 2147483647;
 constexpr int64_t kWriteLimitMs = 5000;
 constexpr int64_t kStallMs = 10000;
-constexpr int64_t kFirstFrameMs = 60000;
 constexpr int64_t kStopLimitMs = 5000;
 constexpr int64_t kLeaveLimitMs = 10000;
 constexpr int64_t kMaxFrame = 4294967295LL;
@@ -206,7 +205,7 @@ Host::Outcome Host::Hello(const Json& message) {
                        {"hostVersion", ANYPS5_RETRO_HOST_VERSION},
                        {"capabilities",
                         JsonArray{"ps1", "coreIdentity", "gameTiming", "ps2", "ps1Lockstep", "saveStates",
-                                  "ps2ResolutionLimits", "gamePerformance"}},
+                                  "ps2ResolutionLimits", "gamePerformance", "ps3"}},
                        {"pixelFormat", format_name}}));
   return Outcome::kContinue;
 }
@@ -319,7 +318,7 @@ Host::Reply Host::Dispatch(const std::string& method, const Json& args) {
     Need((slot != nullptr) != (path != nullptr), wrong);
     Need(!slot || slot->Integer(0, 7).has_value(), wrong);
     Need(!path || (path->IsString() && IsProtocolPath(path->AsString(), kWindows)), wrong);
-    if (!game) return Result(Json(false));
+    if (!game || game->GameConsole() == Console::kPs3) return Result(Json(false));
     const std::string file = slot ? game->StatePath(static_cast<unsigned>(*slot->Integer(0, 7))) : path->AsString();
     Need(!file.empty(), "The game was started without start.states.");
     Need(game->IsStatePath(file), method + ".path must name a .state file directly in start.states.");
@@ -357,18 +356,26 @@ Host::Reply Host::Start(const Json& args) {
   Need(args.IsObject(), "start takes an object.");
   GameConfig config;
   if (const Json* console = args.Find("console")) {
-    Need(console->IsString() && (console->AsString() == "ps1" || console->AsString() == "ps2"),
-         "start.console must be \"ps1\" or \"ps2\".");
+    Need(console->IsString() &&
+             (console->AsString() == "ps1" || console->AsString() == "ps2" || console->AsString() == "ps3"),
+         "start.console must be \"ps1\", \"ps2\" or \"ps3\".");
     if (console->AsString() == "ps2") config.console = Console::kPs2;
+    if (console->AsString() == "ps3") config.console = Console::kPs3;
   }
   config.core = NeedPath(args, "core");
   config.disc = NeedPath(args, "disc");
   config.system = NeedPath(args, "system");
   config.saves = NeedPath(args, "saves");
   if (args.Find("states")) config.states = NeedPath(args, "states");
+  const bool ps1 = config.console == Console::kPs1;
   const bool ps2 = config.console == Console::kPs2;
-  const bool playlist = !ps2 && HasExtension(config.disc, ".m3u");
-  if (ps2) {
+  const bool playlist = ps1 && HasExtension(config.disc, ".m3u");
+  if (config.console == Console::kPs3) {
+    Need(HasExtension(config.disc, ".iso") || HasExtension(config.disc, ".sfb") ||
+             HasExtension(config.disc, ".bin") || HasExtension(config.disc, ".self") ||
+             HasExtension(config.disc, ".elf"),
+         "start.disc must be a .iso, .sfb, .bin, .self or .elf file for a PS3 game.");
+  } else if (ps2) {
     Need(HasExtension(config.disc, ".iso") || HasExtension(config.disc, ".chd") ||
              HasExtension(config.disc, ".cso") || HasExtension(config.disc, ".zso") ||
              HasExtension(config.disc, ".cue") || HasExtension(config.disc, ".elf"),
@@ -392,7 +399,7 @@ Host::Reply Host::Start(const Json& args) {
     config.initial_disc = static_cast<unsigned>(*index);
   }
   if (const Json* lockstep = args.Find("lockstep")) {
-    Need(!ps2, "start.lockstep is for PS1 games.");
+    Need(ps1, "start.lockstep is for PS1 games.");
     config.lockstep = NeedLockstep(*lockstep, "start.lockstep");
   }
   if (CurrentGame()) return Failure("busy", "A game is already loaded.");
@@ -485,7 +492,7 @@ void Host::Watch() {
     if (game->Ended()) continue;
     if (game->Ready() && game->QuietMs() > kStallMs) {
       game->Fail("The emulator stopped responding.", "stalled");
-    } else if (!game->Ready() && game->QuietMs() > kFirstFrameMs) {
+    } else if (!game->Ready() && game->QuietMs() > FirstFrameLimitMs(game->GameConsole())) {
       game->Fail("The game did not start.", "didNotStart");
     }
   }

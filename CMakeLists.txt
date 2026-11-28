@@ -55,6 +55,12 @@ endif()
 
 add_executable(anyps5-retro-host src/main.cpp)
 target_link_libraries(anyps5-retro-host PRIVATE retro_host_core)
+# A core that opens a library by its bare name, as parallel-ps3 opens libMoltenVK.dylib, finds it
+# through the run paths of the core and of the main program (dlopen(3)), so the host's own folder,
+# where a release's packages unpack, is one of them (docs/ps3.md "Drawing").
+if(APPLE)
+  set_target_properties(anyps5-retro-host PROPERTIES BUILD_RPATH "@executable_path" INSTALL_RPATH "@executable_path")
+endif()
 install(TARGETS anyps5-retro-host RUNTIME DESTINATION .)
 
 if(ANYPS5_RETRO_HOST_TESTS)
