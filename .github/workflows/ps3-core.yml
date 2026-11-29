@@ -10,7 +10,10 @@
 # built again only when one of them changes. A tag's run (a release) always builds afresh.
 name: ps3-core
 on:
+  # Branches only: GitHub applies no paths filter to a tag push, and a release tag's core build is
+  # release.yml's (it calls this workflow), so a tag does not start this one a second time.
   push:
+    branches: ['**']
     paths: &paths
       - .github/workflows/ps3-core.yml
       - .github/actions/ps3-test-vulkan/**

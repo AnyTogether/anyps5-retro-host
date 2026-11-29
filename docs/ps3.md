@@ -25,11 +25,12 @@ at `PS3_COMMIT` with the host's patches on Windows x64, Linux x64 (on Ubuntu
 22.04, and tested on 24.04 too) and macOS arm64 and checks, with the real
 core, that it loads, reports `ps3`, its name and `PS3_COMMIT`, and refuses
 five games in a row for the missing firmware; the release job runs it again
-from each system's packaged host and PS3 package; the option and controller handling is checked with the
-host's fake core (`host_test.py ps3_game`). **CI boots no PS3 program**:
-parallel-ps3 boots nothing without Sony's firmware, which may not be used
-here. **Not seen yet**: a PS3 game reaching gameplay through the host on any
-system. "Not done yet" lists what the package still needs before it ships.
+from each system's packaged host and PS3 package; the option and controller
+handling is checked with the host's fake core (`host_test.py ps3_game`). **CI
+boots no PS3 program**: parallel-ps3 boots nothing without Sony's firmware,
+which may not be used here. **Not seen yet**: a PS3 game reaching gameplay
+through the host on any system. "Not done yet" lists what the package still
+needs before it ships.
 
 ## Which core
 
@@ -63,10 +64,11 @@ modified (GPL-2.0 section 2(a)).
 | [`ps3-06-linux-static-libstdcxx`](../cores/patches/ps3-06-linux-static-libstdcxx.patch) | Links libstdc++ and libgcc into the Linux core (`-static-libstdc++ -static-libgcc`): the core's image has a newer libstdc++ than Ubuntu 22.04, so the core needed `GLIBCXX_3.4.32` and did not load there |
 
 Upstream takes no pull request without its developer's permission and has
-issues turned off ([#170](https://github.com/AnyTogether/AnyPS5-Desktop/issues/170)),
-so the fixes stay here as patches. When `PS3_COMMIT` moves, they are applied
-to the new commit again, and a patch that upstream has taken in an equivalent
-form is dropped.
+issues turned off
+([#170](https://github.com/AnyTogether/AnyPS5-Desktop/issues/170)), so the
+fixes stay here as patches. When `PS3_COMMIT` moves, they are applied to the
+new commit again, and a patch that upstream has taken in an equivalent form is
+dropped.
 
 The core is built with the core's own scripts, as its own CI and the
 libretro buildbot build it, so the host carries no build of its own to keep
@@ -112,14 +114,14 @@ it needs it, as `core`.
 
 ## Games
 
-`start.disc` is a disc image (`.iso`), the `PS3_DISC.SFB` of a disc folder,
-a game's `EBOOT.BIN` (in `PS3_GAME/USRDIR` of a disc folder, or of an
-installed game; the host takes a `.bin` file only by that name, in any
-letter case), or a `.self` or `.elf` program: the files parallel-ps3 boots
-(`valid_extensions` in `retro_get_system_info`) less `.pkg` and `.sfo`, and
-less every other `.bin`. A `.pkg` installs a game into the console's hard disk rather than
-starting one, and a `PARAM.SFO` names a game rather than being one; a
-launcher installs the first and starts the game it installed.
+`start.disc` is a disc image (`.iso`), the `PS3_DISC.SFB` of a disc folder, a
+game's `EBOOT.BIN` (in `PS3_GAME/USRDIR` of a disc folder, or of an installed
+game; the host takes a `.bin` file only by that name, in any letter case), or
+a `.self` or `.elf` program: the files parallel-ps3 boots (`valid_extensions`
+in `retro_get_system_info`) less `.pkg` and `.sfo`, and less every other
+`.bin`. A `.pkg` installs a game into the console's hard disk rather than
+starting one, and a `PARAM.SFO` names a game rather than being one; a launcher
+installs the first and starts the game it installed.
 
 ## Drawing
 
@@ -158,12 +160,12 @@ frame there.
 The host runs a core on a thread of its own and unloads it only after that
 thread has ended, from the game's thread. On Windows, the thread that ran
 parallel-ps3 used to unload it and then end, and as it ended Windows ran one
-of the core's fiber-local storage callbacks in the unloaded library (an
-access violation, `0xC0000005`, now and then after a refused boot). Unloading
-it from the control thread instead, when the game was released, made the
-host miss a 5-second reply once on Linux; the host logs how long each unload
-takes, and in CI it is 3 to 11 ms. `ps3_core.py` starts five games in one host to
-cover loading and unloading the core in turn.
+of the core's fiber-local storage callbacks in the unloaded library (an access
+violation, `0xC0000005`, now and then after a refused boot). Unloading it from
+the control thread instead, when the game was released, made the host miss a
+5-second reply once on Linux; the host logs how long each unload takes, and in
+CI it is 3 to 11 ms. `ps3_core.py` starts five games in one host to cover
+loading and unloading the core in turn.
 
 ## What the protocol gains
 
