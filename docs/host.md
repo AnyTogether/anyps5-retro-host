@@ -1081,8 +1081,10 @@ same rules as LRPS2's above: byte order, a clean checkout, git's index, the
 dated notices that `tools/core_identity.py` checks, here for GPL-2.0 section
 2(a). C and C++ files take the notice as a `/* */` comment, which C89 headers
 accept too; CMake, Makefile and shell files as a `#` line, a script's after
-its first line. The patches are GPL-2.0-only ([REUSE.toml](../REUSE.toml)), as
-the core is. They are made from the commits that tested them; a patch that
+its first line. parallel-ps3 has CRLF files (`rpcs3/Crypto/utils.cpp`), so
+the PS3 patches are `-text` in [`.gitattributes`](../.gitattributes): kept
+byte for byte, carriage returns and all, the same in every checkout. The
+patches are GPL-2.0-only ([REUSE.toml](../REUSE.toml)), as the core is. They are made from the commits that tested them; a patch that
 upstream takes in an equivalent form is dropped when `PS3_COMMIT` moves.
 
 | Patch | What it changes |
