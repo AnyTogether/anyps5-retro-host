@@ -1,25 +1,41 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # SPDX-FileCopyrightText: 2026 AnyPS5 Desktop contributors
 #
-# Builds parallel-ps3 (PS3, capability ps3, docs/ps3.md) at PS3_COMMIT with the core's own CI
-# scripts on Windows, Linux and macOS arm64, and runs it through the host with no firmware: it must
-# load, report its name and ps3, and end the game with errorCode bios (docs/ps3.md "The firmware").
-# A whole core build takes about an hour, so each system's core is kept in the Actions cache under
-# PS3_COMMIT and PS3_BUILD and built again only when either changes.
+# Builds parallel-ps3 (PS3, capability ps3, docs/ps3.md) at PS3_COMMIT with the host's ps3-*.patch
+# files from cores/patches and the core's own CI scripts on Windows, Linux and macOS arm64, and runs
+# it through the host with no firmware: it must load, report its name, PS3_COMMIT and ps3, and end
+# every game with errorCode bios (docs/ps3.md "The firmware"). same-ps3-core then checks that every
+# system's core reports the same build. A whole core build takes one to two and a half hours, so
+# each system's core is kept in the Actions cache under PS3_COMMIT, the patches and PS3_BUILD, and
+# built again only when one of them changes. A tag's run (a release) always builds afresh.
 name: ps3-core
-# release.yml calls it too, for the cores its PS3 packages hold.
-on: [push, pull_request, workflow_call]
+on:
+  push:
+    paths: &paths
+      - .github/workflows/ps3-core.yml
+      - .github/actions/ps3-test-vulkan/**
+      - cores/apply-core-patches.sh
+      - cores/patches/ps3-*.patch
+      - src/**
+      - CMakeLists.txt
+      - tests/ps3_core.py
+      - tests/conformance.py
+      - tests/ring_access.c
+  pull_request:
+    paths: *paths
+  # release.yml calls it too, for the cores its PS3 packages hold.
+  workflow_call:
 concurrency:
   group: ${{ github.workflow }}-ps3-core-${{ github.ref }}
 permissions:
   contents: read
 env:
-  PS3_REPOSITORY: https://github.com/B-Howell/parallel-ps3.git
-  PS3_COMMIT: 0e8b620ac31f759d0c6f6e7e89bf53e557033785
-  # The upstream libretro-fork/parallel-ps3 commit PS3_COMMIT is built on (docs/ps3.md "The core").
-  PS3_BASE: b5be01e58dc7c18a1e499a71653c848a1a39c375
+  PS3_REPOSITORY: https://github.com/libretro-fork/parallel-ps3.git
+  PS3_COMMIT: b5be01e58dc7c18a1e499a71653c848a1a39c375
+  # The core's own CI image for Linux, pinned by digest (rpcs3/rpcs3-ci-jammy:2.1 on 2026-11-29).
+  PS3_LINUX_IMAGE: rpcs3/rpcs3-ci-jammy@sha256:e5f21d10b6e897d578537776877690c75879d0bf0bd4e2745c06588d580d53ff
   # Raised whenever the build steps below change, so the cached cores are built again.
-  PS3_BUILD: '1'
+  PS3_BUILD: '2'
 jobs:
   core:
     name: core (${{ matrix.system }})
@@ -28,7 +44,7 @@ jobs:
       matrix:
         include:
           - system: linux-x64
-            os: ubuntu-24.04
+            os: ubuntu-22.04
             file: parallel_ps3_libretro.so
             host: build/anyps5-retro-host
             ring-access: build/ring_access.so
@@ -55,18 +71,23 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - id: cache
+      - if: github.ref_type != 'tag'
+        id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ps3-out
-          key: ps3-core-${{ matrix.system }}-${{ env.PS3_COMMIT }}-${{ env.PS3_BUILD }}
+          key: ps3-core-${{ matrix.system }}-${{ env.PS3_COMMIT }}-${{ hashFiles('cores/apply-core-patches.sh', 'cores/patches/ps3-*.patch') }}-${{ env.PS3_BUILD }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        name: Fetch parallel-ps3, its submodules on GitHub as its buildbot fetches them
+        name: Fetch parallel-ps3 and apply the host's patches
         run: |
           git init -q ps3
           git -C ps3 config core.autocrlf false
           git -C ps3 fetch -q --depth 1 "$PS3_REPOSITORY" "$PS3_COMMIT"
           git -C ps3 checkout -q FETCH_HEAD
+          bash cores/apply-core-patches.sh ps3 ps3
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Point the core's submodules at GitHub, as its buildbot does
+        run: |
           sed -i.orig 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
           rm ps3/.gitmodules.orig
           git -C ps3 submodule -q sync
@@ -74,10 +95,10 @@ jobs:
         name: Build in the core's own image with its own script
         run: |
           mkdir -p ps3-out
-          docker pull --quiet rpcs3/rpcs3-ci-jammy:2.1
+          docker pull --quiet "$PS3_LINUX_IMAGE"
           docker run -v "$PWD/ps3:/rpcs3" -v "$PWD/ps3-out:/root/artifacts" --env-file ps3/.ci/docker.env \
             -e ARTDIR=/root/artifacts -e COMPILER=clang -e KEEP_SYMBOLS=0 \
-            rpcs3/rpcs3-ci-jammy:2.1 /rpcs3/.ci/build-libretro.sh
+            "$PS3_LINUX_IMAGE" /rpcs3/.ci/build-libretro.sh
           sudo chown -R "$(id -u):$(id -g)" ps3-out
       - if: runner.os == 'Windows'
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
@@ -108,17 +129,30 @@ jobs:
           cp parallel_ps3_libretro.dylib ../ps3-out/
           cp deps-macos-arm64/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib ../ps3-out/
           cp deps-macos-arm64/MoltenVK/LICENSE ../ps3-out/MoltenVK-LICENSE
-      - if: steps.cache.outputs.cache-hit != 'true'
+      - if: steps.cache.outputs.cache-hit != 'true' && github.ref_type != 'tag'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ps3-out
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      # The Linux core must load on Ubuntu 22.04, the oldest system the host is built and tested on:
+      # it needs no libstdc++ (linked in by ps3-06-linux-static-libstdcxx.patch) and no glibc symbol
+      # newer than 22.04's 2.35.
       - name: What the core needs at load time
         run: |
           ls -l ps3-out
           case "$RUNNER_OS" in
-            Linux) readelf -d ps3-out/${{ matrix.file }} | grep NEEDED ;;
-            macOS) otool -L ps3-out/${{ matrix.file }}; otool -l ps3-out/${{ matrix.file }} | grep -A2 LC_RPATH || true ;;
+            Linux)
+              readelf -d ps3-out/${{ matrix.file }} | grep NEEDED
+              if readelf -d ps3-out/${{ matrix.file }} | grep -q 'NEEDED.*libstdc++'; then
+                echo "the core needs libstdc++, which ps3-06 links in" >&2; exit 1
+              fi
+              versions="$(objdump -T ps3-out/${{ matrix.file }} | grep -o 'GLIBC_[0-9.]*' | sort -u -V)"
+              echo "$versions"
+              newest="$(echo "$versions" | tail -n 1 | sed 's/GLIBC_//')"
+              if [ "$(printf '%s\n2.35\n' "$newest" | sort -V | tail -n 1)" != 2.35 ]; then
+                echo "the core needs glibc $newest, newer than Ubuntu 22.04's 2.35" >&2; exit 1
+              fi ;;
+            macOS) otool -L ps3-out/${{ matrix.file }} ;;
             Windows) objdump -p ps3-out/${{ matrix.file }} | grep 'DLL Name' || true ;;
           esac
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
@@ -146,52 +180,24 @@ jobs:
           path: ps3-licences
           if-no-files-found: error
       - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 libegl-mesa0 libvulkan1 mesa-vulkan-drivers
-      # The host, the core and (on macOS) MoltenVK go into one folder, as a release's packages unpack,
-      # so the macOS core must find libMoltenVK.dylib through the host's run path. On Windows the
-      # host loads libraries only from its folder and System32, where a GPU driver puts
-      # vulkan-1.dll, so the test's loader, and lavapipe with the libraries it needs, go into that
-      # folder too, with a driver file that names lavapipe there. The runner runs as an
-      # administrator, and the loader then takes drivers only from the registry, so the file is
-      # registered there (on the runner only).
-      # The runners have no GPU. The core needs a Vulkan driver before it looks at the game, so the
-      # test gets Mesa's software one (lavapipe): Ubuntu's above, MSYS2's signed packages on Windows
-      # (installed after the build, so the core is built as without them), and on macOS MoltenVK
-      # over the runner's Metal device. Nothing ships them but MoltenVK (docs/ps3.md "Drawing").
-      - if: runner.os == 'Windows'
-        name: Mesa's Vulkan driver (lavapipe) and the Vulkan loader from MSYS2
-        shell: msys2 {0}
-        run: |
-          pacman -S --noconfirm --needed mingw-w64-clang-x86_64-vulkan-loader mingw-w64-clang-x86_64-mesa
-          ls /clang64/share/vulkan/icd.d/
-          mkdir -p vk-runtime
-          cat /clang64/share/vulkan/icd.d/lvp_icd.x86_64.json
-          lvp=/clang64/bin/vulkan_lvp.dll
-          test -f "$lvp"
-          for dll in /clang64/bin/vulkan-1.dll "$lvp"; do
-            cp "$dll" vk-runtime/
-            ldd "$dll" | awk '$3 ~ /^\/clang64\// { print $3 }' | xargs -r cp -t vk-runtime/
-          done
-          name="$(basename "$lvp")"
-          echo "{\"file_format_version\": \"1.0.0\", \"ICD\": {\"library_path\": \"./$name\", \"api_version\": \"1.3.0\"}}" > vk-runtime/lvp_icd.json
-          cat vk-runtime/lvp_icd.json
-          ls vk-runtime
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 libegl-mesa0
       - name: Build the host
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release
-      - name: parallel-ps3 through the host with no firmware
-        run: |
+      # The host, the core and (on macOS) MoltenVK go into one folder, as a release's packages unpack,
+      # so the macOS core must find libMoltenVK.dylib through the host's run path.
+      - run: |
           mkdir -p unpacked
           cp "${{ matrix.host }}" "${{ matrix.ring-access }}" ps3-out/* unpacked/
-          if [ -d vk-runtime ]; then
-            cp vk-runtime/* unpacked/
-            MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'               /v "$(cygpath -w "$PWD/unpacked/lvp_icd.json")" /t REG_DWORD /d 0 /f
-            export VK_LOADER_DEBUG=error,warn,driver
-          fi
-          ${{ matrix.python }} tests/ps3_core.py --host "unpacked/$(basename "${{ matrix.host }}")" --core unpacked/${{ matrix.file }} --log build/ps3-core.log --core-identity-out "build/ps3-core-identity-${{ matrix.system }}.json"
+      - uses: ./.github/actions/ps3-test-vulkan
+        with:
+          folder: unpacked
+      - name: parallel-ps3 through the host with no firmware
+        run: |
+          ${{ matrix.python }} tests/ps3_core.py --host "unpacked/$(basename "${{ matrix.host }}")" \
+            --core unpacked/${{ matrix.file }} --expect-core-commit "$PS3_COMMIT" --log build/ps3-core.log \
+            --core-identity-out "build/ps3-core-identity-${{ matrix.system }}.json"
       - if: always()
         run: tail -300 build/ps3-core.log || true
       - if: failure() && runner.os == 'macOS'
@@ -204,3 +210,48 @@ jobs:
           name: ps3-core-identity-${{ matrix.system }}
           path: build/ps3-core-identity-${{ matrix.system }}.json
           if-no-files-found: error
+
+  # The Linux core, built for 22.04, on the newer Ubuntu too.
+  linux-24-04:
+    needs: core
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: ps3-core-linux-x64
+          path: ps3-out
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 libegl-mesa0
+      - name: Build the host
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+          mkdir -p unpacked
+          cp build/anyps5-retro-host build/ring_access.so ps3-out/* unpacked/
+      - uses: ./.github/actions/ps3-test-vulkan
+        with:
+          folder: unpacked
+      - name: parallel-ps3 through the host with no firmware
+        run: |
+          python3 tests/ps3_core.py --host unpacked/anyps5-retro-host --core unpacked/parallel_ps3_libretro.so \
+            --expect-core-commit "$PS3_COMMIT" --log build/ps3-core.log
+      - if: always()
+        run: tail -300 build/ps3-core.log || true
+
+  same-ps3-core:
+    needs: core
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: ps3-core-identity-*
+          path: identities
+          merge-multiple: true
+      - name: Windows, Linux and macOS builds of parallel-ps3 report the same core
+        run: |
+          test "$(ls identities/*.json | wc -l)" -eq 3
+          cat identities/*.json
+          test "$(sort -u identities/*.json | wc -l)" -eq 1

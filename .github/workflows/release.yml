@@ -8,7 +8,8 @@
 # as a launcher installs them: SwanStation must boot the real PS1 core, and LRPS2, which boots
 # nothing without a BIOS and is given none, must load and report its identity and the missing BIOS.
 # The PS3 package, parallel-ps3 (PS3) in anyps5-retro-host-<version>-<os>-<arch>-ps3.zip, holds the
-# core ps3-core.yml built and ran through the host, and for macOS MoltenVK (docs/ps3.md "Releases").
+# core ps3-core.yml built with cores/patches/ps3-*.patch and ran through the host, and for macOS
+# MoltenVK; ps3-run unpacks it with the host package and runs that core (docs/ps3.md "Releases").
 # SHA256SUMS is left unsigned: the maintainers sign it with the release key (docs/host.md
 # "Releases"). A tag v<version> must match the version in CMakeLists.txt.
 name: release
@@ -23,6 +24,7 @@ on:
       - tools/core_identity.py
       - cores/**
       - .github/workflows/ps3-core.yml
+      - .github/actions/ps3-test-vulkan/**
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -31,6 +33,7 @@ on:
       - tools/core_identity.py
       - cores/**
       - .github/workflows/ps3-core.yml
+      - .github/actions/ps3-test-vulkan/**
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,9 +42,8 @@ env:
   SWANSTATION_COMMIT: 631f0fb31b809e0f889d7c551fe695788e39c1d3
   LRPS2_COMMIT: c0d39a58e0417189abdd2d77ba1b73126083b41f
   # parallel-ps3 as ps3-core.yml builds and tests it, which release.yml calls (docs/ps3.md "The core").
-  PS3_REPOSITORY: https://github.com/B-Howell/parallel-ps3.git
-  PS3_COMMIT: 0e8b620ac31f759d0c6f6e7e89bf53e557033785
-  PS3_BASE: b5be01e58dc7c18a1e499a71653c848a1a39c375
+  PS3_REPOSITORY: https://github.com/libretro-fork/parallel-ps3.git
+  PS3_COMMIT: b5be01e58dc7c18a1e499a71653c848a1a39c375
   # SwanStation's Vulkan headers (dep/vulkan-loader) are Apache-2.0 and name the licence only by
   # URL, so its text is shipped too: SPDX's copy at a fixed tag, checked by its sha256.
   APACHE_URL: https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt
@@ -78,7 +80,7 @@ jobs:
             echo "real-core.yml tests another LRPS2 commit than this release ships" >&2
             exit 1
           }
-          for name in PS3_REPOSITORY PS3_COMMIT PS3_BASE; do
+          for name in PS3_REPOSITORY PS3_COMMIT; do
             grep -qxF "  $name: ${!name}" .github/workflows/ps3-core.yml || {
               echo "ps3-core.yml builds another $name than this release names" >&2
               exit 1
@@ -112,7 +114,7 @@ jobs:
           path: out
 
   # Each system's parallel-ps3, built and run through the host by ps3-core.yml (from the Actions
-  # cache when PS3_COMMIT was built before).
+  # cache when PS3_COMMIT and the patches were built before; a tag's run always builds afresh).
   ps3-core:
     needs: version
     uses: ./.github/workflows/ps3-core.yml
@@ -148,8 +150,10 @@ jobs:
       - name: Fetch parallel-ps3 and the submodules its core builds in, for their licences
         run: |
           git init -q ps3
+          git -C ps3 config core.autocrlf false
           git -C ps3 fetch -q --depth 1 "$PS3_REPOSITORY" "$PS3_COMMIT"
           git -C ps3 checkout -q FETCH_HEAD
+          bash cores/apply-core-patches.sh ps3 ps3
           sed -i 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
           git -C ps3 submodule -q sync
           git -C ps3 submodule -q update --init --depth 1 3rdparty/asmjit/asmjit 3rdparty/libusb/libusb \
@@ -192,7 +196,7 @@ jobs:
           esac
           python3 tools/package_release.py --version "${{ needs.version.outputs.version }}" \
             --system ${{ matrix.system }} --ps3-core ps3-out/${{ matrix.core }} --ps3-core-licence ps3/LICENSE \
-            --ps3-repository "$PS3_REPOSITORY" --ps3-commit "$PS3_COMMIT" --ps3-base "$PS3_BASE" "$@" --out release
+            --ps3-repository "$PS3_REPOSITORY" --ps3-commit "$PS3_COMMIT" "$@" --out release
       - name: The zip holds the core and MoltenVK that ran, and names this run's source
         run: |
           stem="anyps5-retro-host-${{ needs.version.outputs.version }}-${{ matrix.system }}-ps3"
@@ -202,11 +206,103 @@ jobs:
           grep -qxF "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY at commit $GITHUB_SHA." unpacked/SOURCE-ps3.txt
           cat unpacked/SOURCE-ps3.txt
           ls -l unpacked unpacked/licenses
+      # As the host and LRPS2 are checked: no Visual C++ runtime. The core is built by MSYS2's
+      # clang64, which takes the C runtime from the UCRT (api-ms-win-crt-*), part of Windows 10 and
+      # later, so those imports are allowed here and only here.
+      - if: matrix.system == 'windows-x64'
+        name: Check that the Windows core needs no Visual C++ runtime
+        run: |
+          echo "pefile==2024.8.26 --hash=sha256:$PEFILE_SHA256" > pefile-requirements.txt
+          python3 -m pip install --disable-pip-version-check -q --only-binary :all: --require-hashes -r pefile-requirements.txt
+          python3 - unpacked/${{ matrix.core }} <<'EOF'
+          import sys
+          import pefile
+          names = [entry.dll.decode().lower() for entry in pefile.PE(sys.argv[1]).DIRECTORY_ENTRY_IMPORT]
+          ucrt = [name for name in names if name.startswith('api-ms-win-crt-')]
+          runtime = [name for name in names if name.startswith(('vcruntime', 'msvcp', 'ucrtbase'))]
+          print(sys.argv[1], names)
+          print('allowed, the UCRT that ships with Windows 10 and later:', ucrt)
+          if runtime:
+              sys.exit(f'{sys.argv[1]} imports {runtime}; the release must not need the Visual C++ runtime')
+          EOF
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: release-ps3-${{ matrix.system }}
           path: release
           if-no-files-found: error
+
+  # Each system's host package and PS3 package from this release, unpacked into one folder as a
+  # launcher installs them, and the PS3 core started from there: on macOS that is the host built
+  # for macOS 11 with the packaged MoltenVK.
+  ps3-run:
+    needs: [version, package, ps3-package]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux-x64
+            os: ubuntu-22.04
+            host: anyps5-retro-host
+            core: parallel_ps3_libretro.so
+            ring-access: build/ring_access.so
+            python: python3
+          - system: windows-x64
+            os: windows-2022
+            host: anyps5-retro-host.exe
+            core: parallel_ps3_libretro.dll
+            ring-access: build/Release/ring_access.dll
+            python: python
+          - system: macos-arm64
+            os: macos-15
+            host: anyps5-retro-host
+            core: parallel_ps3_libretro.dylib
+            ring-access: build/ring_access.so
+            python: python3
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-${{ matrix.system }}
+          path: release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: release-ps3-${{ matrix.system }}
+          path: release
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 libegl-mesa0
+      - name: The test's ring_access helper
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --target ring_access
+      - name: Unpack the host package and the PS3 package into one folder
+        run: |
+          stem="anyps5-retro-host-${{ needs.version.outputs.version }}-${{ matrix.system }}"
+          for zip in "release/$stem.zip" "release/$stem-ps3.zip"; do
+            ${{ matrix.python }} -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" unpacked
+          done
+          chmod +x "unpacked/${{ matrix.host }}"
+          cp "${{ matrix.ring-access }}" unpacked/
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
+        with:
+          msystem: clang64
+          update: true
+      - uses: ./.github/actions/ps3-test-vulkan
+        with:
+          folder: unpacked
+      - name: The packaged parallel-ps3 through the packaged host with no firmware
+        run: |
+          ${{ matrix.python }} tests/ps3_core.py --host "unpacked/${{ matrix.host }}" --core "unpacked/${{ matrix.core }}" \
+            --expect-core-commit "$PS3_COMMIT" --log ps3-run.log
+      - if: always()
+        run: tail -200 ps3-run.log || true
 
   package:
     needs: [version, ps1-files]
@@ -420,6 +516,10 @@ jobs:
           git -C ps3 config core.autocrlf false
           git -C ps3 fetch -q --depth 1 "$PS3_REPOSITORY" "$PS3_COMMIT"
           git -C ps3 checkout -q FETCH_HEAD
+      - name: Apply the host's parallel-ps3 patches, so the archive holds the source that was built
+        run: bash host/cores/apply-core-patches.sh ps3 ps3
+      - name: Fetch parallel-ps3's submodules
+        run: |
           sed -i 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
           git -C ps3 submodule -q sync
           git -C ps3 submodule -q update --init --depth 1 --recursive
@@ -440,7 +540,7 @@ jobs:
           if-no-files-found: error
 
   sums:
-    needs: [version, package, ps3-package, source]
+    needs: [version, package, ps3-package, ps3-run, source]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0

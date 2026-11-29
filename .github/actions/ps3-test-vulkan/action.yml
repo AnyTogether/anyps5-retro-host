@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-FileCopyrightText: 2026 AnyPS5 Desktop contributors
+#
+# A Vulkan driver for running parallel-ps3 on a CI runner, which has no GPU (docs/ps3.md "Drawing").
+# The core needs one before it looks at the game. Linux gets Ubuntu's lavapipe. Windows gets MSYS2's
+# signed lavapipe and Vulkan loader, copied into the folder the host runs from (the host loads
+# libraries only from its own folder and System32), with a driver file naming lavapipe there,
+# registered in the registry because the runner runs elevated and the loader then reads drivers
+# only from there; the job must have set up MSYS2's clang64 (msys2/setup-msys2) first. macOS needs
+# nothing: the folder already holds MoltenVK, which runs on the runner's Metal device. Nothing here
+# ships.
+name: ps3-test-vulkan
+description: Give the PS3 core a software Vulkan driver in a folder the host runs from
+inputs:
+  folder:
+    description: The folder that holds the host and the core
+    required: true
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+    - if: runner.os == 'Windows'
+      shell: msys2 {0}
+      env:
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        pacman -S --noconfirm --needed mingw-w64-clang-x86_64-vulkan-loader mingw-w64-clang-x86_64-mesa
+        lvp=/clang64/bin/vulkan_lvp.dll
+        test -f "$lvp"
+        for dll in /clang64/bin/vulkan-1.dll "$lvp"; do
+          cp "$dll" "$FOLDER/"
+          ldd "$dll" | awk '$3 ~ /^\/clang64\// { print $3 }' | xargs -r cp -t "$FOLDER/"
+        done
+        echo '{"file_format_version": "1.0.0", "ICD": {"library_path": "./vulkan_lvp.dll", "api_version": "1.3.0"}}' > "$FOLDER/lvp_icd.json"
+    - if: runner.os == 'Windows'
+      shell: bash
+      env:
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        MSYS_NO_PATHCONV=1 reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' \
+          /v "$(cygpath -w "$(cd "$FOLDER" && pwd)/lvp_icd.json")" /t REG_DWORD /d 0 /f
