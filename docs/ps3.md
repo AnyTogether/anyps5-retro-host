@@ -10,6 +10,10 @@ reaches it, how it draws, what the protocol gains, and what is left.
 `ps3` capability. It follows the maintainers' answer on
 [AnyPS5-Desktop#170](https://github.com/AnyTogether/AnyPS5-Desktop/issues/170).
 
+**Status: experimental.** PS3 games through the host are a preview: few
+games have been tried, and the package is marked experimental here, in
+`SOURCE-ps3.txt` and in the launchers.
+
 **What is built.** The host lists `ps3`, takes `start.console: "ps3"` with a
 PS3 game file, loads parallel-ps3, reports its name in `status.core` and the
 console in `status.console`, gives it a DualShock 3 per connected port, fixes
@@ -17,9 +21,11 @@ four of its options (the renderer, and the network, PSN and UPnP, so it opens
 no network connection), refuses a core built for another console, ends a game
 with `errorCode` `bios` when no firmware is installed, and gives a PS3 game
 ten minutes for its first frame. The `ps3-core` workflow builds parallel-ps3
-at `PS3_COMMIT` on Windows x64, Linux x64 and macOS arm64 and checks, with the
-real core, that it loads, reports `ps3` and its name, and refuses a game for
-the missing firmware; the option and controller handling is checked with the
+at `PS3_COMMIT` with the host's patches on Windows x64, Linux x64 (on Ubuntu
+22.04, and tested on 24.04 too) and macOS arm64 and checks, with the real
+core, that it loads, reports `ps3`, its name and `PS3_COMMIT`, and refuses
+five games in a row for the missing firmware; the release job runs it again
+from each system's packaged host and PS3 package; the option and controller handling is checked with the
 host's fake core (`host_test.py ps3_game`). **CI boots no PS3 program**:
 parallel-ps3 boots nothing without Sony's firmware, which may not be used
 here. **Not seen yet**: a PS3 game reaching gameplay through the host on any
@@ -37,46 +43,30 @@ FFmpeg prebuilt and protobuf, and its GitHub mirror stopped on November 8,
 
 ## The core
 
-The host builds the core from
-[B-Howell/parallel-ps3](https://github.com/B-Howell/parallel-ps3), branch
-`fix/windows-clang64`, at `PS3_COMMIT`,
-`0e8b620ac31f759d0c6f6e7e89bf53e557033785`. That is upstream `b5be01e`
-(`PS3_BASE`) plus five commits, all in one mailbox,
-[`b5be01e...0e8b620.patch`](https://github.com/B-Howell/parallel-ps3/compare/b5be01e58dc7c18a1e499a71653c848a1a39c375...0e8b620ac31f759d0c6f6e7e89bf53e557033785.patch):
+The host builds upstream
+[libretro-fork/parallel-ps3](https://github.com/libretro-fork/parallel-ps3) at
+`PS3_COMMIT`, `b5be01e58dc7c18a1e499a71653c848a1a39c375`, with the host's
+`ps3-*` patches in [`cores/patches`](../cores/patches) applied by
+[`cores/apply-core-patches.sh`](../cores/apply-core-patches.sh) `ps3`, as
+LRPS2 is built (host.md "parallel-ps3 patches"), so a release can always be
+rebuilt from this repository. The patches are GPL-2.0-only, as the core is,
+and each one and each file it changes carries a dated notice that it was
+modified (GPL-2.0 section 2(a)).
 
-- [`894dadd`](https://github.com/B-Howell/parallel-ps3/commit/894dadd6053de3d49a7772639b317e9d04580a92)
-  makes it build on macOS: the LLVM tree's TableGen got no SDK, Apple's `ar`
-  was handed a response file, MoltenVK's headers were not found, clang refused
-  C casts in C headers, and CMake's file lists had drifted from the Makefile.
-- [`53b2ac9`](https://github.com/B-Howell/parallel-ps3/commit/53b2ac9) and
-  [`8d291d8`](https://github.com/B-Howell/parallel-ps3/commit/8d291d8bd4cc1fc8dcc189023c05e2df68b99398)
-  make it build on Windows again: MSYS2 clang64's current libc++ no longer
-  brings `<vector>`, `<system_error>`, `<exception>` and `<iterator>` in
-  through other headers, so five files that used them without including them
-  stopped compiling.
-- [`d64b98c`](https://github.com/B-Howell/parallel-ps3/commit/d64b98c7cd1ecdf2b4bf1f8dc71e77875eec9535) lets
-  the core make its own Vulkan device on macOS. It asked MoltenVK for
-  `VK_KHR_portability_enumeration`, which only the Vulkan loader offers, so
-  with MoltenVK opened on its own, as here, every instance failed and the core
-  reported "no Vulkan driver" on a Mac with a Metal GPU (seen on the macOS CI
-  runner).
-- [`0e8b620`](https://github.com/B-Howell/parallel-ps3/commit/0e8b620ac31f759d0c6f6e7e89bf53e557033785) gives
-  each of the core's threads an 8 MiB stack on Windows, as macOS already asks
-  for and Linux gives by default. With a stack size of 0, `_beginthreadex`
-  takes the executable's reserve: RPCS3's own large one in RPCS3, but Windows'
-  1 MiB in the host. `rsx::shaders_cache<vk::pipeline_props,
-  vk::program_cache>::load`, called from `VKGSRender::on_init_thread`, needs
-  more than that, so the RSX thread overflowed its stack (`0xC00000FD`) as the
-  renderer started. Found on the Windows CI runner with a symbol build of the
-  core under `cdb`.
+| Patch | What it changes |
+| --- | --- |
+| [`ps3-01-macos-build`](../cores/patches/ps3-01-macos-build.patch) | Makes the core build on macOS with its own buildbot script: the LLVM tree's TableGen gets the SDK (`HOST_CXX` with `LLVM_TREE_TARGET_FLAGS`), the Makefile hands Apple's `ar` the objects instead of a response file it never wrote, the Vulkan target finds MoltenVK's headers, libretro-common's headers come in as system headers and three core headers drop C casts their conversions did not need (clang applies `-Werror=old-style-cast` inside `extern "C"`; GCC does not), CMake's lists gain the eight C files the Makefile builds, and RtMidi and Fusion are built static |
+| [`ps3-02-windows-includes`](../cores/patches/ps3-02-windows-includes.patch) | Includes `<vector>`, `<system_error>`, `<exception>` and `<iterator>` where five files use them: MSYS2 clang64's libc++ no longer brings them in through other headers, and the Windows core stopped compiling |
+| [`ps3-03-macos-portability-enumeration`](../cores/patches/ps3-03-macos-portability-enumeration.patch) | Asks for `VK_KHR_portability_enumeration` only where it is offered. With no Vulkan context from the frontend the core makes its own device, on macOS by opening MoltenVK, which offers no such extension (the Vulkan loader does), so every instance failed with "no Vulkan driver" |
+| [`ps3-04-windows-thread-stacks`](../cores/patches/ps3-04-windows-thread-stacks.patch) | Gives each thread an 8 MiB stack on Windows, as macOS already asks for and Linux gives by default. `_beginthreadex` with size 0 takes the executable's reserve, Windows' 1 MiB in the host, and `rsx::shaders_cache<vk::pipeline_props, vk::program_cache>::load` overflowed the RSX thread (`0xC00000FD`, found with a symbol build under `cdb`) |
+| [`ps3-05-moltenvk-checksum`](../cores/patches/ps3-05-moltenvk-checksum.patch) | Checks `MoltenVK-macos.tar` v1.4.2 against its release's SHA-256 before unpacking it, since the macOS package ships that `libMoltenVK.dylib` |
+| [`ps3-06-linux-static-libstdcxx`](../cores/patches/ps3-06-linux-static-libstdcxx.patch) | Links libstdc++ and libgcc into the Linux core (`-static-libstdc++ -static-libgcc`): the core's image has a newer libstdc++ than Ubuntu 22.04, so the core needed `GLIBCXX_3.4.32` and did not load there |
 
 Upstream takes no pull request without its developer's permission and has
-issues turned off, so the commits live on that fork, and the maintainers
-chose to pin it ([#170, November 27,
-2026](https://github.com/AnyTogether/AnyPS5-Desktop/issues/170); the four
-later commits came after that answer). When upstream moves on, the commits
-are applied again with `git am --3way`, and once upstream has equivalent
-fixes, `PS3_COMMIT` goes back to upstream itself.
+issues turned off ([#170](https://github.com/AnyTogether/AnyPS5-Desktop/issues/170)),
+so the fixes stay here as patches. When `PS3_COMMIT` moves, they are applied
+to the new commit again, and a patch that upstream has taken in an equivalent
+form is dropped.
 
 The core is built with the core's own scripts, as its own CI and the
 libretro buildbot build it, so the host carries no build of its own to keep
@@ -84,19 +74,22 @@ in step with upstream's:
 
 | System | Script | Where |
 | --- | --- | --- |
-| Linux x64 | `.ci/build-libretro.sh` | the core's CI image `rpcs3/rpcs3-ci-jammy:2.1`, clang, the image's LLVM |
-| Windows x64 | `.ci/build-windows-clang-libretro.sh` | MSYS2 clang64, its LLVM; the core links its libraries statically, so the DLL needs only Windows |
-| macOS arm64 | `.ci/build-macos-libretro.sh` | Xcode 16.0 (the buildbot's), LLVM from the tree, MoltenVK v1.4.2's release |
+| Linux x64 | `.ci/build-libretro.sh` | the core's CI image `rpcs3/rpcs3-ci-jammy:2.1`, pinned by digest (`PS3_LINUX_IMAGE`), clang, the image's LLVM, libstdc++ linked in (`ps3-06`) |
+| Windows x64 | `.ci/build-windows-clang-libretro.sh` | MSYS2 clang64, its LLVM; the core links its libraries statically, so the DLL needs only Windows and its UCRT |
+| macOS arm64 | `.ci/build-macos-libretro.sh` | Xcode 16.0 (the buildbot's), LLVM from the tree, MoltenVK v1.4.2's release checked by its SHA-256 (`ps3-05`) |
 
 The core's submodules use paths relative to their GitHub owner (`../../…`),
-which a fork does not have, so the workflow points them at GitHub as the
-buildbot does before it fetches them. A whole build takes about an hour, so
-`ps3-core.yml` keeps each system's core in the Actions cache under
-`PS3_COMMIT` and `PS3_BUILD`, and builds it again only when either changes.
+so the workflow points them at GitHub as the buildbot does before it fetches
+them. A whole build takes one to two and a half hours, so `ps3-core.yml` keeps
+each system's core in the Actions cache under `PS3_COMMIT`, the patches and
+`PS3_BUILD`, and builds it again only when one of them changes. A tag's run,
+which makes a release, always builds the core afresh.
 
-The host applies no patches of its own to parallel-ps3. Its
-`library_version` is the core's own; a build identity like SwanStation's and
-LRPS2's is only needed for online play, which PS3 does not have here.
+The core's `library_version` is its own: upstream's RPCS3 build and the
+commit it was built from, "v0.0.43-20243 (libretro core b5be01e)". The tests
+check that it names `PS3_COMMIT`, and `same-ps3-core` that the three systems'
+cores report the same. A build identity like SwanStation's and LRPS2's is
+only needed for online play, which PS3 does not have here.
 
 ## The firmware
 
@@ -121,9 +114,10 @@ it needs it, as `core`.
 
 `start.disc` is a disc image (`.iso`), the `PS3_DISC.SFB` of a disc folder,
 a game's `EBOOT.BIN` (in `PS3_GAME/USRDIR` of a disc folder, or of an
-installed game), or a `.self` or `.elf` program: the files parallel-ps3
-boots (`valid_extensions` in `retro_get_system_info`) less `.pkg` and
-`.sfo`. A `.pkg` installs a game into the console's hard disk rather than
+installed game; the host takes a `.bin` file only by that name, in any
+letter case), or a `.self` or `.elf` program: the files parallel-ps3 boots
+(`valid_extensions` in `retro_get_system_info`) less `.pkg` and `.sfo`, and
+less every other `.bin`. A `.pkg` installs a game into the console's hard disk rather than
 starting one, and a `PARAM.SFO` names a game rather than being one; a
 launcher installs the first and starts the game it installed.
 
@@ -208,27 +202,29 @@ system, as LRPS2 ships in `lrps2` (protocol.md "Finding and checking the
 host"): `anyps5-retro-host-<version>-<os>-<arch>-ps3.zip` and its `.files`,
 under the same `SHA256SUMS`. It holds `parallel_ps3_libretro`, the core's
 licence (GPL-2.0-only) and the notices of the code built into it under
-`licenses/ps3-`, and `SOURCE-ps3.txt`, which names `PS3_REPOSITORY` at
-`PS3_COMMIT`, the upstream `PS3_BASE` it is built on, and the compare
-`.patch` between them, so anyone can see what differs from upstream. The macOS package also holds MoltenVK
+`licenses/ps3-` (host.md "Releases" lists them), and `SOURCE-ps3.txt`, which
+says the package is experimental, names `PS3_REPOSITORY` at `PS3_COMMIT` and
+the host's `ps3-*` patches applied to it, and says when they last modified
+the core, as `SOURCE-lrps2.txt` does. The macOS package also holds MoltenVK
 (`libMoltenVK.dylib`, v1.4.2, unmodified) with its Apache-2.0 licence, beside
 the core, where the core's `dlopen("libMoltenVK.dylib")` finds it.
 
-The release does not run the core from the zip itself, as it does for LRPS2.
-It calls `ps3-core.yml`, which runs each system's core through the host from
-one folder laid out as the unpacked packages are (host, core and, on macOS,
-MoltenVK side by side), and then checks that the zip holds those same bytes.
-`--check --ps3-commit` also checks that every `SOURCE-ps3.txt` names that
-commit.
+The release job calls `ps3-core.yml` for each system's core, packs it, and
+checks that the zip holds the bytes that ran. `ps3-run` then unpacks each
+system's host package and PS3 package from the release into one folder, as a
+launcher installs them, and runs the packaged core through the packaged host
+(on macOS, the host built for macOS 11 with the packaged MoltenVK).
+`--check --ps3-commit` checks that every `SOURCE-ps3.txt` names that commit.
+The Windows core goes through the same `pefile` import check as the host and
+LRPS2: no Visual C++ runtime. It imports the UCRT (`api-ms-win-crt-*`), which
+ships with Windows 10 and later, and that is allowed for it, and only for
+it.
 
 On Linux the core needs ALSA's `libasound.so.2` at load time (for RtMidi), as
 desktop distributions install it.
 
 ## Not done yet
 
-- The macOS release host is built for macOS 11, and `ps3-core.yml` builds
-  the host the test uses without that deployment target; the release host
-  with the packaged MoltenVK is not run in CI.
 - On Windows the CI loader is MSYS2's `vulkan-1.dll` beside the host, not
   the one a GPU driver puts in System32, which players have.
 - A game reaching gameplay through the host on macOS arm64, Windows and Linux,

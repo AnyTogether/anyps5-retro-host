@@ -23,9 +23,9 @@ BIOS.
   (`timing`) and lockstep (protocol.md "Lockstep") are built.
 - [docs/ps2.md](docs/ps2.md): PS2 games: why LRPS2, how it is built, the
   player's BIOS, drawing, the protocol's `ps2` capability, and what is left.
-- [docs/ps3.md](docs/ps3.md): PS3 games: why parallel-ps3, the commit it is
-  built from, the player's firmware, drawing, the protocol's `ps3`
-  capability, macOS 14, and what is left.
+- [docs/ps3.md](docs/ps3.md): PS3 games, **experimental**: why parallel-ps3,
+  the commit and patches it is built from, the player's firmware, drawing, the
+  protocol's `ps3` capability, macOS 14, and what is left.
 - [fixtures/v1](fixtures/v1): every message, and whole conversations
   (valid and invalid), for the host's and the launcher's conformance tests.
 - [tools/check_fixtures.py](tools/check_fixtures.py): checks the fixtures
