@@ -1352,6 +1352,7 @@ def ps3_game(program, core, log):
                  'rpcs3_upnp': 'enabled'}
 
         refused = [dict(ps3, disc=str(work / 'discs' / 'game.pkg')), dict(ps3, disc=str(work / 'discs' / 'game.cue')),
+                   dict(ps3, disc=str(work / 'discs' / 'DATA.BIN')), dict(ps3, disc=str(work / 'discs' / 'XEBOOT.BIN')),
                    dict(ps3, disc=session.paths['playlist']), dict(ps3, initialDisc=0),
                    dict(ps3, lockstep={'check': 1})]
         for args in refused:

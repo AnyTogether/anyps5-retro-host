@@ -26,14 +26,12 @@ writing over any of its files.
 
     python3 tools/package_release.py --version 1.1.0 --system macos-arm64 --ps3-core <parallel-ps3>
         --ps3-core-licence <parallel-ps3's GPL-2.0 text> --ps3-repository <url> --ps3-commit <sha>
-        --ps3-base <sha>
         [--moltenvk <libMoltenVK.dylib> --moltenvk-licence <MoltenVK's LICENSE>]
         [--host-repository <url>] [--host-commit <sha>] --out <folder>
 
 writes the PS3 package, anyps5-retro-host-<version>-<system>-ps3.zip and its .files, the same way:
 parallel-ps3 (the PS3 core), its licence, SOURCE-ps3.txt, which names the core's repository and
-commit, the upstream commit (--ps3-base) it is built on and where the difference between them is,
-and, for macos-arm64 and only there, MoltenVK as libMoltenVK.dylib beside the core with
+commit and the host's ps3-*.patch files applied to it, with the date they last modified it, and, for macos-arm64 and only there, MoltenVK as libMoltenVK.dylib beside the core with
 its licence as licenses/ps3-moltenvk-Apache-2.0.txt, since macOS has no Vulkan of its own and the
 core opens libMoltenVK.dylib by name (docs/ps3.md "Drawing"). Every licence is under
 licenses/ps3-.
@@ -108,8 +106,6 @@ SYSTEMS = {
 }
 HOST_CORE = ('swanstation', 'swanstation_libretro')
 CORE_PACKAGES = {'lrps2': 'pcsx2_libretro', 'ps3': 'parallel_ps3_libretro'}
-# The repository parallel-ps3 comes from, which --ps3-base names a commit of.
-PS3_UPSTREAM = 'https://github.com/libretro-fork/parallel-ps3'
 # The Vulkan library the PS3 package carries beside the core on the systems that have none.
 PS3_VULKAN = {'macos-arm64': 'libMoltenVK.dylib'}
 VERSION = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+$')
@@ -266,19 +262,22 @@ def lrps2_source_text(version, system, host_repository, host_commit, lrps2_commi
     )
 
 
-def ps3_source_text(version, system, host_repository, host_commit, ps3_repository, ps3_commit, ps3_base):
+def ps3_source_text(version, system, host_repository, host_commit, ps3_repository, ps3_commit, modified):
     moltenvk = (f'{PS3_VULKAN[system]} is MoltenVK (Apache-2.0), unmodified, from its release by the\n'
                 'Khronos Group at https://github.com/KhronosGroup/MoltenVK, which parallel-ps3\n'
                 'opens as its Vulkan library.\n') if system in PS3_VULKAN else ''
     return (
         f'The PS3 package of anyps5-retro-host {version} for {system}\n'
         '\n'
+        'EXPERIMENTAL: PS3 games through the host are a preview; few games have been tried.\n'
+        '\n'
         'parallel_ps3_libretro (GPL-2.0-only) is parallel-ps3, the PS3 core, built from\n'
         f'{ps3_repository} at commit {ps3_commit},\n'
-        'the commit this host release was tested with, with the core\'s own build scripts.\n'
-        f'That commit is {PS3_UPSTREAM} at commit {ps3_base}\n'
-        'with the commits that make it build on every system, which are\n'
-        f'{ps3_repository}/compare/{ps3_base}...{ps3_commit}.patch.\n'
+        'the commit this host release was tested with, with the ps3-*.patch files in the\n'
+        'cores/patches of anyps5-retro-host applied in the byte order of their names, and\n'
+        'built with the core\'s own build scripts.\n'
+        f'parallel-ps3 was modified by AnyPS5 Desktop contributors, last on {modified};\n'
+        'each patch and each file it changes say what was changed and when.\n'
         f'{moltenvk}'
         'It is loaded by anyps5-retro-host, built from\n'
         f'{host_repository} at commit {host_commit}.\n'
@@ -352,7 +351,7 @@ def ps3_files(args, host_repository, host_commit):
         *([(vulkan, Path(args.moltenvk).read_bytes(), PLAIN)] if vulkan else []),
         (source_name('ps3'),
          ps3_source_text(args.version, args.system, host_repository, host_commit, repository,
-                         args.ps3_commit, args.ps3_base).encode('utf-8'),
+                         args.ps3_commit, core_identity.modified('ps3')).encode('utf-8'),
          PLAIN),
         *licences,
     ]
@@ -535,7 +534,7 @@ def package(args, kind):
         raise SystemExit(f'--system must be one of {", ".join(SYSTEMS)}')
     if not VERSION.match(args.version):
         raise SystemExit('--version must be <major>.<minor>.<patch>')
-    for name in ('host_commit', 'swanstation_commit', 'lrps2_commit', 'ps3_commit', 'ps3_base'):
+    for name in ('host_commit', 'swanstation_commit', 'lrps2_commit', 'ps3_commit'):
         value = getattr(args, name)
         if value is not None and not COMMIT.match(value):
             raise SystemExit(f'--{name.replace("_", "-")} must be a full commit hash')
@@ -804,7 +803,6 @@ def main():
     parser.add_argument('--swanstation-commit')
     parser.add_argument('--lrps2-commit')
     parser.add_argument('--ps3-commit')
-    parser.add_argument('--ps3-base')
     parser.add_argument('--out')
     parser.add_argument('files', nargs='*')
     args = parser.parse_args()
@@ -820,13 +818,12 @@ def main():
     own = {
         None: ('host', 'core', 'core_licence', 'core_notices', 'swanstation_commit'),
         'lrps2': ('ps2_core', 'ps2_core_licence', 'ps2_core_notices', 'lrps2_commit'),
-        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'ps3_base', 'moltenvk',
-                'moltenvk_licence'),
+        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'moltenvk', 'moltenvk_licence'),
     }
     required = {
         None: ('host', 'core', 'core_licence', 'swanstation_commit'),
         'lrps2': ('ps2_core', 'ps2_core_licence', 'lrps2_commit'),
-        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'ps3_base'),
+        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit'),
     }
     kind = 'lrps2' if args.ps2_core is not None else 'ps3' if args.ps3_core is not None else None
     needed = ('version', 'system', *required[kind], 'out')

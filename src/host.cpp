@@ -371,10 +371,12 @@ Host::Reply Host::Start(const Json& args) {
   const bool ps2 = config.console == Console::kPs2;
   const bool playlist = ps1 && HasExtension(config.disc, ".m3u");
   if (config.console == Console::kPs3) {
+    const size_t name = config.disc.find_last_of(kWindows ? "\\/" : "/");
+    const std::string_view file = std::string_view(config.disc).substr(name == std::string::npos ? 0 : name + 1);
     Need(HasExtension(config.disc, ".iso") || HasExtension(config.disc, ".sfb") ||
-             HasExtension(config.disc, ".bin") || HasExtension(config.disc, ".self") ||
+             (file.size() == 9 && HasExtension(file, "EBOOT.BIN")) || HasExtension(config.disc, ".self") ||
              HasExtension(config.disc, ".elf"),
-         "start.disc must be a .iso, .sfb, .bin, .self or .elf file for a PS3 game.");
+         "start.disc must be a .iso, .sfb, .self or .elf file or an EBOOT.BIN for a PS3 game.");
   } else if (ps2) {
     Need(HasExtension(config.disc, ".iso") || HasExtension(config.disc, ".chd") ||
              HasExtension(config.disc, ".cso") || HasExtension(config.disc, ".zso") ||

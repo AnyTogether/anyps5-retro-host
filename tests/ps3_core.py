@@ -4,8 +4,9 @@
 """Runs the real parallel-ps3 core through the host as a PS3 game (capability ps3, docs/ps3.md) with
 no firmware, since parallel-ps3 boots nothing without the player's own PS3UPDAT.PUP installed
 (docs/ps3.md "The firmware": Sony's firmware may not be used here). It checks that the host lists
-ps3, loads the core, reports its name in status.core (and writes it with --core-identity-out so CI
-can compare systems), and ends the game with errorCode bios when the system directory holds no
+ps3, loads the core, reports its name in status.core, with --expect-core-commit the parallel-ps3
+commit it was built from in its version (and writes it with --core-identity-out so CI can compare
+systems), and ends the game with errorCode bios when the system directory holds no
 firmware, with status.timing null; that status.options leaves out every option the host fixes for
 parallel-ps3; that the core loads again for four later games, each released and unloaded in
 turn; and that the host exits cleanly.
@@ -31,6 +32,8 @@ parser.add_argument('--host', required=True)
 parser.add_argument('--core', required=True, help='parallel-ps3 (parallel_ps3_libretro)')
 parser.add_argument('--log', required=True)
 parser.add_argument('--core-identity-out', help='Where to write status.core as JSON')
+parser.add_argument('--expect-core-commit', help='Fail unless status.core.version names this parallel-ps3 commit, '
+                    'as "(libretro core <its first 7 digits>)"')
 options = parser.parse_args()
 
 # parallel-ps3's library_name (rpcs3/libretro/libretro_core.cpp, retro_get_system_info).
@@ -129,6 +132,10 @@ def ended(system, what):
     core = status.get('core')
     if not core or core.get('name') != CORE_NAME:
         raise c.Failed(f'{what}: status.core is {core!r}, not {CORE_NAME}')
+    if options.expect_core_commit:
+        built = f'(libretro core {options.expect_core_commit[:7]})'
+        if built not in core.get('version', ''):
+            raise c.Failed(f'{what}: status.core.version is {core.get("version")!r}, which does not name {built}')
     if call('release') is not None or call('status') is not None:
         raise c.Failed(f'{what}: the ended game was not released')
     return status

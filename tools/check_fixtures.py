@@ -148,8 +148,9 @@ def start_args(args, name=None):
     if ps3:
         need('initialDisc' not in args, 'start.initialDisc is only for a PS1 game')
         need('lockstep' not in args, 'start.lockstep is only for a PS1 game')
-        need(extension(args['disc'], '.iso', '.sfb', '.bin', '.self', '.elf'),
-             "a PS3 game's start.disc is a .iso, .sfb, .bin, .self or .elf")
+        need(extension(args['disc'], '.iso', '.sfb', '.self', '.elf') or
+             args['disc'].replace('\\', '/').rsplit('/', 1)[-1].upper() == 'EBOOT.BIN',
+             "a PS3 game's start.disc is a .iso, .sfb, .self or .elf, or an EBOOT.BIN")
     if ps2:
         need('initialDisc' not in args, 'start.initialDisc is only for a PS1 game')
         need(extension(args['disc'], '.iso', '.chd', '.cso', '.zso', '.cue', '.elf'),
