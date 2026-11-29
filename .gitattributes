@@ -2,3 +2,7 @@
 # SPDX-FileCopyrightText: 2026 AnyPS5 Desktop contributors
 
 * text=auto eol=lf
+
+# parallel-ps3 has CRLF files (rpcs3/Crypto/utils.cpp), so a patch that changes one must keep their
+# carriage returns: the PS3 patches are kept byte for byte, the same in every checkout.
+cores/patches/ps3-*.patch -text
