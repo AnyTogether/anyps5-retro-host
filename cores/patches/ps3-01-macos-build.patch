@@ -1,0 +1,310 @@
+Description: Make the core build on macOS with its own buildbot script
+ The LLVM tree gets the SDK for TableGen (HOST_CXX with LLVM_TREE_TARGET_FLAGS), the
+ Makefile hands Apple's ar the objects instead of a response file it never wrote, the
+ Vulkan target finds MoltenVK's headers, libretro-common's headers come in as system
+ headers and three core headers drop C casts their conversions did not need (clang
+ applies -Werror=old-style-cast inside extern "C"; GCC does not), the CMake lists gain
+ the eight C files the Makefile builds, and RtMidi and Fusion are built static. The
+ same change as B-Howell/parallel-ps3 commit 894dadd, without its CHANGELOG entry and
+ its preflight workflow.
+Author: AnyPS5 Desktop contributors
+Forwarded: no (upstream takes no pull request without its developer's permission; AnyTogether/AnyPS5-Desktop#170)
+Last-Update: 2026-11-29
+
+diff --git a/3rdparty/CMakeLists.txt b/3rdparty/CMakeLists.txt
+index 39305c72ae4b6043c19729ac0b4d2b088a2790e8..8512a78f408d199eae273954c8caccbd596d8829 100644
+--- a/3rdparty/CMakeLists.txt
++++ b/3rdparty/CMakeLists.txt
+@@ -1,3 +1,4 @@
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core")
+ find_package(PkgConfig)
+ include(ExternalProject)
+ include(CMakeDependentOption)
+@@ -66,12 +67,19 @@ endif()
+ # run time (rpcs3/Emu/RSX/VK/vk_loader.c), from the frontend's
+ # vkGetInstanceProcAddr or the system's loader (vulkan-1.dll,
+ # libvulkan.so.1, MoltenVK), so nothing is linked and nothing has to be
+-# installed to build.
++# installed to build - on Apple systems but MoltenVK's own headers, for the
++# settings the instance hands it (vkutils/instance.cpp), found where
++# Vulkan_INCLUDE_DIR says. They come after the tree's, whose Vulkan headers
++# are the ones used.
+ set(VULKAN_TARGET 3rdparty_dummy_lib)
+ if(USE_VULKAN)
+ 	add_library(3rdparty_vulkan INTERFACE)
+ 	target_include_directories(3rdparty_vulkan SYSTEM INTERFACE Vulkan-Headers/include)
+ 	target_compile_definitions(3rdparty_vulkan INTERFACE -DHAVE_VULKAN VK_NO_PROTOTYPES)
++	if(APPLE)
++		find_path(MVK_INCLUDE_DIR MoltenVK/mvk_vulkan.h HINTS ${Vulkan_INCLUDE_DIR} REQUIRED)
++		target_include_directories(3rdparty_vulkan SYSTEM INTERFACE ${MVK_INCLUDE_DIR})
++	endif()
+ 	set(VULKAN_TARGET 3rdparty_vulkan)
+ endif()
+ 
+@@ -82,6 +90,12 @@ add_subdirectory(asmjit EXCLUDE_FROM_ALL)
+ # LLVM
+ add_subdirectory(llvm EXCLUDE_FROM_ALL)
+ 
++# RtMidi and Fusion go into the core, as every library here does: a frontend
++# has no copy of either to load beside it. Both leave the choice to
++# BUILD_SHARED_LIBS, and RtMidi declares it an option that is ON unless set,
++# which would then hold for Fusion after it too.
++set(BUILD_SHARED_LIBS OFF)
++
+ # RTMIDI
+ add_subdirectory(rtmidi EXCLUDE_FROM_ALL)
+ 
+diff --git a/3rdparty/llvm/CMakeLists.txt b/3rdparty/llvm/CMakeLists.txt
+index f3827744d1f878a50bd29ddfb9ab1523a0753726..1540b87f98d9a24450dc56ec419dbf6bb741a506 100644
+--- a/3rdparty/llvm/CMakeLists.txt
++++ b/3rdparty/llvm/CMakeLists.txt
+@@ -1,3 +1,4 @@
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core")
+ if(WITH_LLVM)
+ 	check_cxx_compiler_flag("-msse -msse2 -mcx16" COMPILER_X86)
+ 	check_cxx_compiler_flag("-march=armv8-a+lse" COMPILER_ARM)
+@@ -62,11 +63,14 @@ if(WITH_LLVM)
+ 			endif()
+ 		endif()
+ 
+-		# TableGen runs on the machine that builds
++		# TableGen runs on the machine that builds. When that is the machine
++		# the core is for, it is the compiler as CMake calls it, sysroot and
++		# all: the clang a macOS build is given finds the C++ library only in
++		# the SDK it is pointed at.
+ 		if(CMAKE_CROSSCOMPILING)
+ 			find_program(LLVM_TREE_HOST_CXX NAMES c++ g++ clang++ REQUIRED)
+ 		else()
+-			set(LLVM_TREE_HOST_CXX "${CMAKE_CXX_COMPILER}")
++			set(LLVM_TREE_HOST_CXX "${CMAKE_CXX_COMPILER}${LLVM_TREE_TARGET_FLAGS}")
+ 		endif()
+ 
+ 		add_custom_target(llvm_from_tree
+diff --git a/Makefile b/Makefile
+index 6933aff7e4b2855ad59b9bc994703684f55879e2..fa6315e6a1cd5ffea230a78c492cd4557367b27b 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,3 +1,4 @@
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core")
+ # The core without CMake: make and a compiler. LLVM is built from the
+ # 3rdparty/llvm sources into the core, the GL and Vulkan headers are in
+ # the tree. What it builds is what the CMake
+@@ -467,15 +468,21 @@ ifneq ($(LLVM_ARCHIVE),)
+ llvm: $(LLVM_ARCHIVE) $(LLVM_TBLGEN_OUT)
+ 
+ 
+-# Its objects through a list, too many for a command line on Windows
++# Its objects through a list on Windows, too many for a command line there;
++# on the command line elsewhere, as the make macOS comes with (3.81) has no
++# $(file), which came with GNU make 4.
+ # Made again when the lists change too: a file taken out of them is taken
+ # out of the archive
+ $(LLVM_ARCHIVE): $(LLVM_OBJS) $(CORE_DIR)/rpcs3/libretro/make/llvm/llvm.mk
+ 	$(SAY) AR $@
+ 	$(Q)rm -f $@
++ifeq ($(HOST_OS),windows)
+ 	$(file >$@.list,$(filter %.o,$^))
+ 	$(Q)$(AR) rcs $@ @$@.list
+ 	$(Q)rm -f $@.list
++else
++	$(Q)$(AR) rcs $@ $(filter %.o,$^)
++endif
+ 
+ $(LLVM_OBJ)/%.cpp.o: $(LLVM_SRC)/%.cpp | $(LLVM_TBLGEN_OUT)
+ 	@mkdir -p $(@D)
+diff --git a/Utilities/rw_word.h b/Utilities/rw_word.h
+index ca5daebd4065b6fe2a2a21b468492588c6c5b00d..53f619b5d8e68d9a8d5d35a56df63913f29a71ae 100644
+--- a/Utilities/rw_word.h
++++ b/Utilities/rw_word.h
+@@ -1,3 +1,4 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core") */
+ #ifndef RW_WORD_H__
+ #define RW_WORD_H__
+ 
+@@ -22,12 +23,12 @@ extern "C" {
+ 
+ static INLINE unsigned rw_value(retro_atomic_int_t *w)
+ {
+-   return (unsigned)retro_atomic_load_acquire_int(w);
++   return retro_atomic_load_acquire_int(w);
+ }
+ 
+ static INLINE int rw_cas(retro_atomic_int_t *w, unsigned old, unsigned value)
+ {
+-   return retro_atomic_cas_int(w, (int)old, (int)value);
++   return retro_atomic_cas_int(w, old, value);
+ }
+ 
+ /* The slow paths: 0 on a broken state (an underflow or overflow) */
+@@ -55,7 +56,7 @@ static INLINE int rw_lock_shared(retro_atomic_int_t *w)
+ static INLINE int rw_unlock_shared(retro_atomic_int_t *w)
+ {
+    /* Unconditional decrement (can result in a broken state) */
+-   const unsigned v = (unsigned)retro_atomic_fetch_sub_int(w, 1);
++   const unsigned v = retro_atomic_fetch_sub_int(w, 1);
+    if (v < RW_ONE)
+       return 1;
+    return rw_unlock_shared_slow(w, v);
+@@ -75,7 +76,7 @@ static INLINE int rw_lock(retro_atomic_int_t *w)
+ 
+ static INLINE int rw_unlock(retro_atomic_int_t *w)
+ {
+-   const unsigned v = (unsigned)retro_atomic_fetch_sub_int(w, (int)RW_ONE);
++   const unsigned v = retro_atomic_fetch_sub_int(w, RW_ONE);
+    if (v == RW_ONE)
+       return 1;
+    return rw_unlock_slow(w, v);
+@@ -96,7 +97,7 @@ static INLINE int rw_lock_upgrade(retro_atomic_int_t *w)
+ /* The writer made a reader (can result in a broken state) */
+ static INLINE void rw_lock_downgrade(retro_atomic_int_t *w)
+ {
+-   retro_atomic_fetch_sub_int(w, (int)(RW_ONE - 1));
++   retro_atomic_fetch_sub_int(w, RW_ONE - 1);
+ }
+ 
+ /* Waits until the lock could be taken, without keeping it */
+diff --git a/rpcs3/Emu/CMakeLists.txt b/rpcs3/Emu/CMakeLists.txt
+index 8ccddd42206c0a5b66b9afc13b941d3cab34fe3d..44612a83417651eb4edb5ca4b5eb109c6bae8554 100644
+--- a/rpcs3/Emu/CMakeLists.txt
++++ b/rpcs3/Emu/CMakeLists.txt
+@@ -1,3 +1,4 @@
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core")
+ add_library(rpcs3_emu STATIC
+     cache_utils.cpp
+     games_config.cpp
+@@ -95,6 +96,7 @@ target_sources(rpcs3_emu PRIVATE
+     ../../Utilities/Config.cpp
+     ../../Utilities/File.cpp
+     ../../Utilities/JITASM.cpp
++    ../../Utilities/jit_bump.c
+     ../../Utilities/JITLLVM.cpp
+     ../../Utilities/LUrlParser.cpp
+     ../../Utilities/lf_item_pool.c
+@@ -182,6 +184,7 @@ target_sources(rpcs3_emu PRIVATE
+     Cell/SPUCommonRecompiler.cpp
+     Cell/SPULLVMRecompiler.cpp
+     Cell/SPUThread.cpp
++    Cell/spu_pc_table.c
+     Cell/lv2/lv2.cpp
+     Cell/lv2/sys_bdemu.cpp
+     Cell/lv2/sys_bluetooth.cpp
+@@ -225,6 +228,7 @@ target_sources(rpcs3_emu PRIVATE
+     Cell/lv2/sys_spu.cpp
+     Cell/lv2/sys_sm.cpp
+     Cell/lv2/eeprom_table.c
++    Cell/lv2/game_text_patch.c
+     Cell/lv2/sys_ss.cpp
+     Cell/lv2/sys_storage.cpp
+     Cell/lv2/sys_time.cpp
+@@ -495,6 +499,7 @@ target_sources(rpcs3_emu PRIVATE
+ # Memory
+ target_sources(rpcs3_emu PRIVATE
+     Memory/vm.cpp
++    Memory/vm_range_locks.c
+ )
+ 
+ # RSX
+@@ -686,6 +691,8 @@ if(TARGET 3rdparty_vulkan)
+         RSX/VK/VKVertexProgram.cpp
+         RSX/VK/VKTextureCache.cpp
+         RSX/VK/VulkanAPI.cpp
++        RSX/VK/vk_interpreter_dynamic.c
++        RSX/VK/vk_interpreter_uploads.c
+         RSX/VK/vk_loader.c
+     )
+     if(APPLE)
+diff --git a/rpcs3/Emu/Memory/vm_range_locks.h b/rpcs3/Emu/Memory/vm_range_locks.h
+index 6649c908334afa59339d901733720eaf9821c2d8..b9d8f1d599d5e41caf0b4262514475f996ac2467 100644
+--- a/rpcs3/Emu/Memory/vm_range_locks.h
++++ b/rpcs3/Emu/Memory/vm_range_locks.h
+@@ -1,3 +1,4 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core") */
+ #ifndef VM_RANGE_LOCKS_H__
+ #define VM_RANGE_LOCKS_H__
+ 
+@@ -41,9 +42,9 @@ typedef struct vm_range_lock_slot
+ static INLINE void vm_range_lock_publish(retro_atomic_64_t *word, uint64_t value)
+ {
+ #ifdef VM_RANGE_RMW_IS_FENCE
+-   (void)retro_atomic_exchange_64(word, (int64_t)value);
++   (void)retro_atomic_exchange_64(word, value);
+ #else
+-   retro_atomic_store_release_64(word, (int64_t)value);
++   retro_atomic_store_release_64(word, value);
+    retro_atomic_thread_fence_seq_cst();
+ #endif
+ }
+diff --git a/rpcs3/libretro/libretro_common.cmake b/rpcs3/libretro/libretro_common.cmake
+index b517bb32e4514fc74761a4dba275165a2a812a87..35019f448c2d753f072cac1e6a2adf0cc7ed1b56 100644
+--- a/rpcs3/libretro/libretro_common.cmake
++++ b/rpcs3/libretro/libretro_common.cmake
+@@ -1,3 +1,4 @@
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core")
+ # libretro-common, as RetroArch has it: libretro-common/ is a plain sync of
+ # the files of RetroArch's libretro-common/ the core uses, never edited here.
+ # A file added to the sync is listed here in the same commit.
+@@ -8,6 +9,7 @@ add_library(libretro_common STATIC
+     ${LIBRETRO_COMMON_DIR}/audio/conversion/float_to_s16.c
+     ${LIBRETRO_COMMON_DIR}/audio/conversion/float_to_ulaw.c
+     ${LIBRETRO_COMMON_DIR}/audio/resampler/drivers/sinc_resampler.c
++    ${LIBRETRO_COMMON_DIR}/compat/compat_fnmatch.c
+     ${LIBRETRO_COMMON_DIR}/compat/compat_posix_string.c
+     ${LIBRETRO_COMMON_DIR}/compat/compat_strcasestr.c
+     ${LIBRETRO_COMMON_DIR}/compat/compat_strl.c
+@@ -22,6 +24,7 @@ add_library(libretro_common STATIC
+     ${LIBRETRO_COMMON_DIR}/encodings/encoding_deflate.c
+     ${LIBRETRO_COMMON_DIR}/encodings/encoding_rzstd.c
+     ${LIBRETRO_COMMON_DIR}/encodings/encoding_utf.c
++    ${LIBRETRO_COMMON_DIR}/encodings/encoding_xxh3.c
+     ${LIBRETRO_COMMON_DIR}/encodings/encoding_xxh64.c
+     ${LIBRETRO_COMMON_DIR}/features/features_cpu.c
+     ${LIBRETRO_COMMON_DIR}/file/file_path.c
+@@ -99,7 +102,10 @@ set_target_properties(libretro_common PROPERTIES
+     POSITION_INDEPENDENT_CODE ON
+ )
+ 
+-target_include_directories(libretro_common PUBLIC ${LIBRETRO_COMMON_DIR}/include)
++# Its headers come in as system headers: they are C, RetroArch's, and
++# RPCS3's -Werror=old-style-cast is not for them. GCC does not hold the C
++# casts inside their extern "C" to it; clang does.
++target_include_directories(libretro_common SYSTEM PUBLIC ${LIBRETRO_COMMON_DIR}/include)
+ 
+ # net_http over libretro-common's own TLS client (net_socket_ssl_retro.c on
+ # crypto/), for the clans server; the defines change only the library's
+diff --git a/rpcs3/util/block_bits.h b/rpcs3/util/block_bits.h
+index 127e06c596a907374174e3365c42703b698156bf..a558dd3a25ba27f6b569ebbd498df9206fadc430 100644
+--- a/rpcs3/util/block_bits.h
++++ b/rpcs3/util/block_bits.h
+@@ -1,3 +1,4 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-01-macos-build.patch (AnyPS5 Desktop contributors): the macOS build (anyps5-retro-host docs/ps3.md "The core") */
+ #ifndef BLOCK_BITS_H__
+ #define BLOCK_BITS_H__
+ 
+@@ -31,20 +32,22 @@ typedef struct block_bits
+ 
+ static INLINE int block_bits_test(const block_bits_t *b, uint32_t i)
+ {
+-   return (int)(b->words[i / 64] >> (i & 63) & 1);
++   return (b->words[i / 64] >> (i & 63) & 1) != 0;
+ }
+ 
+ static INLINE void block_bits_set(block_bits_t *b, uint32_t i)
+ {
+-   b->words[i / 64] |= (uint64_t)1 << (i & 63);
+-   b->summary       |= (uint64_t)1 << (i / 64);
++   const uint64_t one = 1;
++   b->words[i / 64] |= one << (i & 63);
++   b->summary       |= one << (i / 64);
+ }
+ 
+ static INLINE void block_bits_clear(block_bits_t *b, uint32_t i)
+ {
+-   b->words[i / 64] &= ~((uint64_t)1 << (i & 63));
++   const uint64_t one = 1;
++   b->words[i / 64] &= ~(one << (i & 63));
+    if (!b->words[i / 64])
+-      b->summary &= ~((uint64_t)1 << (i / 64));
++      b->summary &= ~(one << (i / 64));
+ }
+ 
+ static INLINE void block_bits_clear_all(block_bits_t *b)

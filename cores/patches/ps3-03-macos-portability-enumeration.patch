@@ -1,0 +1,62 @@
+Description: Ask for portability enumeration only where it is offered
+ The core makes its own Vulkan device when the frontend gives it no Vulkan context, and
+ on macOS opens MoltenVK on its own for that. MoltenVK offers no
+ VK_KHR_portability_enumeration (the Vulkan loader does), so every instance failed.
+Author: AnyPS5 Desktop contributors
+Forwarded: no (upstream takes no pull request without its developer's permission; AnyTogether/AnyPS5-Desktop#170)
+Last-Update: 2026-11-29
+
+diff --git a/rpcs3/Emu/RSX/VK/vkutils/instance.cpp b/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
+index 27d4e493933b5a5a2382ee9ce2f37022ed629294..7e7c79e29da687af76beb6c868a10cc04553ae95 100644
+--- a/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
++++ b/rpcs3/Emu/RSX/VK/vkutils/instance.cpp
+@@ -1,3 +1,4 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-03-macos-portability-enumeration.patch (AnyPS5 Desktop contributors): portability enumeration only where offered */
+ #include "stdafx.h"
+ #include "instance.h"
+ #include "Emu/RSX/GSFrameBase.h"
+@@ -120,6 +121,14 @@ namespace vk
+ 			return false;
+ 		}
+ 
++#ifdef __APPLE__
++		// The Vulkan loader offers portability enumeration and hides MoltenVK
++		// without it; MoltenVK opened on its own, as the core does when it
++		// makes its own device, offers no such extension and refuses an
++		// instance that asks for it
++		const bool portability = supported_extensions(supported_extensions::instance).is_supported(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
++#endif
++
+ 		// Initialize a vulkan instance
+ 		VkApplicationInfo app = {};
+ 
+@@ -154,7 +163,8 @@ namespace vk
+ 				extensions.push_back(VK_EXT_DEBUG_REPORT_EXTENSION_NAME);
+ 
+ #ifdef __APPLE__
+-			extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
++			if (portability)
++				extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+ 			extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+ 			if (support.is_supported(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME))
+ 			{
+@@ -186,7 +196,8 @@ namespace vk
+ 		else
+ 		{
+ 			extensions_loaded = true;
+-			extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
++			if (portability)
++				extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+ 			extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+ 		}
+ #endif
+@@ -205,7 +216,8 @@ namespace vk
+ #endif
+ 		instance_info.pNext = next_info;
+ #ifdef __APPLE__
+-		instance_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
++		if (portability)
++			instance_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+ #endif
+ 
+ 		if (m_wrapper)

@@ -18,8 +18,8 @@
 set -euo pipefail
 export LC_ALL=C
 
-if [[ $# -ne 2 || ! "$1" =~ ^(swanstation|lrps2)$ ]]; then
-  echo 'Usage: cores/apply-core-patches.sh swanstation|lrps2 CHECKOUT' >&2
+if [[ $# -ne 2 || ! "$1" =~ ^(swanstation|lrps2|ps3)$ ]]; then
+  echo 'Usage: cores/apply-core-patches.sh swanstation|lrps2|ps3 CHECKOUT' >&2
   exit 2
 fi
 core=$1

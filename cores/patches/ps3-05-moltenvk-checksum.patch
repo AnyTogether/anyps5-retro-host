@@ -1,0 +1,38 @@
+Description: Check the MoltenVK download against its release checksum
+ The macOS script fetched MoltenVK-macos.tar and unpacked it unchecked. A frontend ships
+ that libMoltenVK.dylib beside the core, so the tar must be the release.
+Author: AnyPS5 Desktop contributors
+Forwarded: no (upstream takes no pull request without its developer's permission; AnyTogether/AnyPS5-Desktop#170)
+Last-Update: 2026-11-29
+
+diff --git a/.ci/build-macos-libretro.sh b/.ci/build-macos-libretro.sh
+index 0e0fd0f29df2f07f41a704aebf1ae55d01cfdd0f..4e5c8d66eac187d604abe04af55f4032df4f451a 100755
+--- a/.ci/build-macos-libretro.sh
++++ b/.ci/build-macos-libretro.sh
+@@ -1,4 +1,5 @@
+ #!/bin/sh -ex
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-05-moltenvk-checksum.patch (AnyPS5 Desktop contributors): MoltenVK's checksum
+ 
+ # Builds the libretro core for macOS on the libretro buildbot's Macs: Xcode's
+ # clang, cmake, ninja and git, and no Homebrew - so nothing the GitHub workflow
+@@ -32,6 +33,8 @@ JOBS="${NUMPROC:-$(sysctl -n hw.ncpu)}"
+ [ "$JOBS" -ge 1 ] || JOBS=1
+ TARGET_OS=14.0
+ MOLTENVK=v1.4.2
++# The release's own SHA-256 of MoltenVK-macos.tar, which a frontend may ship.
++MOLTENVK_SHA256=f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
+ 
+ # The template asks for an older macOS; RPCS3 needs 14.
+ export MACOSX_DEPLOYMENT_TARGET=$TARGET_OS
+@@ -99,7 +102,10 @@ printf '#include <atomic>\n#include <cstdio>\nint main() { std::atomic<int> a{0}
+ MVK="$DEPS/MoltenVK/MoltenVK"
+ if [ ! -f "$MVK/dynamic/dylib/macOS/libMoltenVK.dylib" ]; then
+     rm -rf "$DEPS/MoltenVK"
+-    curl -sSL "https://github.com/KhronosGroup/MoltenVK/releases/download/$MOLTENVK/MoltenVK-macos.tar" | tar -x -C "$DEPS"
++    curl -fsSL "https://github.com/KhronosGroup/MoltenVK/releases/download/$MOLTENVK/MoltenVK-macos.tar" -o "$DEPS/MoltenVK-macos.tar"
++    echo "$MOLTENVK_SHA256  $DEPS/MoltenVK-macos.tar" | shasum -a 256 -c -
++    tar -x -C "$DEPS" -f "$DEPS/MoltenVK-macos.tar"
++    rm "$DEPS/MoltenVK-macos.tar"
+ fi
+ ls "$MVK/include"
+ 
