@@ -3,8 +3,9 @@ Description: Sync and stop no DMA offloader before the RSX thread has started on
  manager's offload thread starts only with the RSX thread (dma_manager::init in
  rsx::thread::on_task). A boot the core refuses at once, as for missing firmware, can be
  killed before the RSX thread ran: ~VKGSRender then synced a null offloader and the
- Emulation Join Thread crashed (SIGSEGV in dma_manager::sync, now and then, on every
- system). With no offloader nothing was queued, so there is nothing to sync or stop.
+ Emulation Join Thread crashed now and then (SIGSEGV in dma_manager::sync, caught on Linux
+ under gdb; the same path as the macOS host's -11). With no offloader nothing was queued,
+ so there is nothing to sync or stop.
 Author: AnyPS5 Desktop contributors
 Forwarded: no (upstream takes no pull request without its developer's permission; AnyTogether/AnyPS5-Desktop#170)
 Last-Update: 2026-11-30
