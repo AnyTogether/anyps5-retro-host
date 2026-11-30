@@ -1332,7 +1332,8 @@ def ps2_game(program, core, log):
 
 def ps3_game(program, core, log):
     """A PS3 game (protocol.md "start", console; docs/ps3.md): the host takes only PS3 game files for
-    it, reports the console, a boot parallel-ps3 refuses for the missing firmware as errorCode bios,
+    it (a .bin only as EBOOT.BIN, in any letter case), reports the console, a boot parallel-ps3
+    refuses for the missing firmware as errorCode bios,
     and any other failed load as core; it gives the core a DualShock 3 (RETRO_DEVICE_JOYPAD) and its
     own renderer, network, PSN and UPnP values whatever the launcher asks, keeps them out of status
     and refuses them through option, while an option it does not fix still reaches the core. A
@@ -1364,6 +1365,12 @@ def ps3_game(program, core, log):
             status = session.wait(lambda s: s and s['ended'], 10)
             session.call('release')
             return status
+
+        for name in ('EBOOT.BIN', 'eboot.bin'):
+            (work / 'discs' / name).write_bytes(b'ELF' + bytes(60))
+            status = ended(dict(ps3, disc=str(work / 'discs' / name)))
+            if status['errorCode'] != 'bios' or status.get('console') != 'ps3':
+                raise c.Failed(f'a PS3 game started from {name} gave {status}')
 
         status = ended(dict(ps3, options=asked))
         if (status['errorCode'] != 'bios' or status['error'] != 'No PS3 firmware is installed.' or status['ready'] or

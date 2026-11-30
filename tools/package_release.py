@@ -269,7 +269,7 @@ def ps3_source_text(version, system, host_repository, host_commit, ps3_repositor
     return (
         f'The PS3 package of anyps5-retro-host {version} for {system}\n'
         '\n'
-        'EXPERIMENTAL: PS3 games through the host are a preview; few games have been tried.\n'
+        'EXPERIMENTAL: PS3 support is a preview.\n'
         '\n'
         'parallel_ps3_libretro (GPL-2.0-only) is parallel-ps3, the PS3 core, built from\n'
         f'{ps3_repository} at commit {ps3_commit},\n'

@@ -61,8 +61,8 @@
  * While the system directory holds fake-ps3, it offers parallel-ps3's renderer, network, PSN, UPnP
  * and resolution scale options instead (rpcs3_renderer, rpcs3_network_enabled, rpcs3_psn_status,
  * rpcs3_upnp and rpcs3_resolution_scale, with parallel-ps3's titles and defaults) and writes each
- * controller port's device to fake-ps3-ports.txt there, a line a call. A game whose disc is a .elf
- * is then loaded as parallel-ps3 boots a PS3 game (docs/ps3.md "The firmware"): with no file
+ * controller port's device to fake-ps3-ports.txt there, a line a call. Every game is then loaded
+ * as parallel-ps3 boots a PS3 game (docs/ps3.md "The firmware"): with no file
  * fake-ps3-firmware in parallel-ps3 of the system directory it logs parallel-ps3's line for a boot
  * that needs the firmware and the load fails, and with fake-ps3-old-firmware there too its line for a
  * firmware older than the game needs; while the system directory holds fake-ps3-fail, the
@@ -814,7 +814,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
   struct retro_variable region = {"fake_region", NULL};
   if (!game || !game->path) return false;
   if (ps2_wanted && (ends_with(game->path, ".iso") || ends_with(game->path, ".elf")) && !load_ps2()) return false;
-  if (ps3_wanted && ends_with(game->path, ".elf") && !load_ps3(game->path)) return false;
+  if (ps3_wanted && !load_ps3(game->path)) return false;
   pal = environment(RETRO_ENVIRONMENT_GET_VARIABLE, &region) && region.value && strcmp(region.value, "pal") == 0;
   fps = pal ? 50.0 : 60.0;
   if (!environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) return false;

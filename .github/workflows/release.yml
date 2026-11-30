@@ -23,8 +23,6 @@ on:
       - tests/package_release_test.py
       - tools/core_identity.py
       - cores/**
-      - .github/workflows/ps3-core.yml
-      - .github/actions/ps3-test-vulkan/**
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -32,8 +30,6 @@ on:
       - tests/package_release_test.py
       - tools/core_identity.py
       - cores/**
-      - .github/workflows/ps3-core.yml
-      - .github/actions/ps3-test-vulkan/**
   workflow_dispatch:
 permissions:
   contents: read
