@@ -1,0 +1,28 @@
+Description: Link libstdc++ and libgcc into the Linux core
+ The core's image has a newer libstdc++ than Ubuntu 22.04, so the core needed
+ GLIBCXX_3.4.32 and did not load there. Linked statically, it needs only glibc.
+Author: AnyPS5 Desktop contributors
+Forwarded: no (upstream takes no pull request without its developer's permission; AnyTogether/AnyPS5-Desktop#170)
+Last-Update: 2026-11-29
+
+diff --git a/.ci/build-libretro.sh b/.ci/build-libretro.sh
+index c6b961eda046d41a4b736012b9174007b8f66791..439644026ce19d35762bd7813c2f6047a2dfa790 100755
+--- a/.ci/build-libretro.sh
++++ b/.ci/build-libretro.sh
+@@ -1,4 +1,5 @@
+ #!/bin/sh -ex
++# Modified on 2026-11-29 by anyps5-retro-host's ps3-06-linux-static-libstdcxx.patch (AnyPS5 Desktop contributors): static libstdc++ and libgcc
+ 
+ # Builds the libretro core rather than the Qt application. Everything here
+ # mirrors build-linux-aarch64.sh - same images, same toolchain, same LLVM at
+@@ -38,7 +39,9 @@ else
+     export LINKER="${LLD_BINARY}"
+ fi
+ 
+-export LINKER_FLAG="-fuse-ld=${LINKER}"
++# libstdc++ and libgcc go into the core, so it loads where the system's libstdc++ is older than
++# the image's (Ubuntu 22.04's has GLIBCXX_3.4.30 at most)
++export LINKER_FLAG="-fuse-ld=${LINKER} -static-libstdc++ -static-libgcc"
+ 
+ # Input and audio come from the frontend, so the handlers that would bring their
+ # own do not belong here - and each of them is a library the core would then

@@ -58,6 +58,17 @@
  * the load fails without it. A game that loads writes the value it read for each of those options
  * to fake-ps2-options.txt there, so a test can see what the host gave it.
  *
+ * While the system directory holds fake-ps3, it offers parallel-ps3's renderer, network, PSN, UPnP
+ * and resolution scale options instead (rpcs3_renderer, rpcs3_network_enabled, rpcs3_psn_status,
+ * rpcs3_upnp and rpcs3_resolution_scale, with parallel-ps3's titles and defaults) and writes each
+ * controller port's device to fake-ps3-ports.txt there, a line a call. Every game is then loaded
+ * as parallel-ps3 boots a PS3 game (docs/ps3.md "The firmware"): with no file
+ * fake-ps3-firmware in parallel-ps3 of the system directory it logs parallel-ps3's line for a boot
+ * that needs the firmware and the load fails, and with fake-ps3-old-firmware there too its line for a
+ * firmware older than the game needs; while the system directory holds fake-ps3-fail, the
+ * load fails without it. A game that loads writes the value it read for each of those options to
+ * fake-ps3-options.txt there.
+ *
  * While the system directory holds both fake-ps2 and fake-gpu, it offers LRPS2's internal
  * resolution (pcsx2_upscale_multiplier, with LRPS2's title, values and default) instead of
  * SwanStation's, and a PS2 game reads it and pcsx2_vr_mode only in retro_load_game, where LRPS2
@@ -373,8 +384,52 @@ static struct retro_core_option_v2_definition ps2_video_definitions[] = {
      "1x (Native)"},
 };
 #define PS2_VIDEO_OPTIONS (sizeof ps2_video_definitions / sizeof ps2_video_definitions[0])
+static struct retro_core_option_v2_definition ps3_definitions[] = {
+    {"rpcs3_renderer",
+     "Renderer",
+     NULL,
+     "Vulkan renders on the frontend's Vulkan device and hands it each finished frame as an image. (Restart required)",
+     NULL,
+     "gpu",
+     {{"opengl", "OpenGL"}, {"vulkan", "Vulkan"}, {"null", "Null (No Video)"}, {NULL, NULL}},
+     "vulkan"},
+    {"rpcs3_network_enabled",
+     "Network Enabled",
+     NULL,
+     "Lets games reach the internet. Takes effect when content is loaded.",
+     NULL,
+     "network",
+     {{"disabled", NULL}, {"enabled", NULL}, {NULL, NULL}},
+     "disabled"},
+    {"rpcs3_psn_status",
+     "PSN Status",
+     NULL,
+     "What games see of the PlayStation Network. Takes effect when content is loaded.",
+     NULL,
+     "network",
+     {{"disabled", NULL}, {"simulated", "Simulated"}, {"rpcn", "RPCN"}, {NULL, NULL}},
+     "disabled"},
+    {"rpcs3_upnp",
+     "UPnP",
+     NULL,
+     "Enable UPnP for automatic port forwarding.",
+     NULL,
+     "network",
+     {{"disabled", NULL}, {"enabled", NULL}, {NULL, NULL}},
+     "disabled"},
+    {"rpcs3_resolution_scale",
+     "Resolution Scale",
+     NULL,
+     "Scales the game's resolution.",
+     NULL,
+     "gpu",
+     {{"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {NULL, NULL}},
+     "100"},
+};
+#define PS3_OPTIONS (sizeof ps3_definitions / sizeof ps3_definitions[0])
 static struct retro_core_option_v2_definition
-    offered[sizeof definitions / sizeof definitions[0] + PS2_VIDEO_OPTIONS + PS2_OPTIONS];
+    offered[sizeof definitions / sizeof definitions[0] + PS2_VIDEO_OPTIONS + PS2_OPTIONS + PS3_OPTIONS];
+static bool ps3_wanted;
 static bool ps2_wanted;
 static bool ps2_game;
 static bool ps2_stereo;
@@ -454,6 +509,7 @@ RETRO_API void retro_init(void) {
   memset(offered, 0, sizeof offered);
   memcpy(offered, definitions, count * sizeof definitions[0]);
   ps2_wanted = in_system_directory("fake-ps2");
+  ps3_wanted = in_system_directory("fake-ps3");
   ps2_game = false;
   ps2_stereo = false;
   if (gpu_wanted && ps2_wanted) {
@@ -462,7 +518,11 @@ RETRO_API void retro_init(void) {
   } else if (gpu_wanted) {
     offered[count++] = resolution;
   }
-  if (ps2_wanted) memcpy(offered + count, ps2_definitions, sizeof ps2_definitions);
+  if (ps2_wanted) {
+    memcpy(offered + count, ps2_definitions, sizeof ps2_definitions);
+    count += PS2_OPTIONS;
+  }
+  if (ps3_wanted) memcpy(offered + count, ps3_definitions, sizeof ps3_definitions);
   if (environment(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && version >= 2) {
     environment(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options);
   }
@@ -529,8 +589,8 @@ static FILE* open_in_system_directory(const char* name, const char* mode) {
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) {
   FILE* file;
   if (port < 2) port_devices[port] = device;
-  if (!ps2_wanted) return;
-  file = open_in_system_directory("fake-ps2-ports.txt", "ab");
+  if (!ps2_wanted && !ps3_wanted) return;
+  file = open_in_system_directory(ps3_wanted ? "fake-ps3-ports.txt" : "fake-ps2-ports.txt", "ab");
   if (!file) return;
   fprintf(file, "%u %u\n", port, device);
   fclose(file);
@@ -568,6 +628,31 @@ static bool load_ps2(void) {
     fclose(file);
   }
   ps2_game = true;
+  return true;
+}
+
+/* A PS3 game, as parallel-ps3's retro_load_game boots one without a context from the frontend
+ * (rpcs3/libretro/libretro_core.cpp, do_boot_game): no firmware, no game. */
+static bool load_ps3(const char* path) {
+  FILE* file;
+  size_t i;
+  if (in_system_directory("fake-ps3-fail")) return false;
+  if (!in_system_directory("parallel-ps3/fake-ps3-firmware")) {
+    if (log_printf) log_printf(RETRO_LOG_ERROR, "RPCS3: booting %s failed: firmware_missing\n", path);
+    return false;
+  }
+  if (in_system_directory("parallel-ps3/fake-ps3-old-firmware")) {
+    if (log_printf) log_printf(RETRO_LOG_ERROR, "RPCS3: booting %s failed: firmware_version\n", path);
+    return false;
+  }
+  file = open_in_system_directory("fake-ps3-options.txt", "wb");
+  if (!file) return false;
+  for (i = 0; i < PS3_OPTIONS; ++i) {
+    struct retro_variable variable = {ps3_definitions[i].key, NULL};
+    const bool read = environment(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) && variable.value;
+    fprintf(file, "%s=%s\n", variable.key, read ? variable.value : "");
+  }
+  fclose(file);
   return true;
 }
 
@@ -729,6 +814,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
   struct retro_variable region = {"fake_region", NULL};
   if (!game || !game->path) return false;
   if (ps2_wanted && (ends_with(game->path, ".iso") || ends_with(game->path, ".elf")) && !load_ps2()) return false;
+  if (ps3_wanted && !load_ps3(game->path)) return false;
   pal = environment(RETRO_ENVIRONMENT_GET_VARIABLE, &region) && region.value && strcmp(region.value, "pal") == 0;
   fps = pal ? 50.0 : 60.0;
   if (!environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) return false;

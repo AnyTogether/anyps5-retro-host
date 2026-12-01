@@ -1263,7 +1263,7 @@ def ps2_game(program, core, log):
                  'pcsx2_usb_camera': 'eyetoy', 'pcsx2_dev9_eth': 'enabled', 'pcsx2_dev9_hdd': 'enabled',
                  'pcsx2_dev9_hdd_size': '120 GiB', 'pcsx2_vr_mode': 'stereoscopic', 'pcsx2_vr_depth': '200%'}
 
-        refused = [dict(ps2, console='ps3'), dict(ps2, console=2), dict(ps2, console=None),
+        refused = [dict(ps2, console='ps4'), dict(ps2, console=2), dict(ps2, console=None),
                    dict(ps2, disc=str(work / 'discs' / 'game.pbp')), dict(ps2, disc=session.paths['playlist']),
                    dict(ps2, disc=session.paths['playlist'], initialDisc=0), dict(ps2, initialDisc=0),
                    dict(ps2, console='ps1'), dict(ps2, lockstep={'check': 1})]
@@ -1330,6 +1330,106 @@ def ps2_game(program, core, log):
         session.close()
 
 
+def ps3_game(program, core, log):
+    """A PS3 game (protocol.md "start", console; docs/ps3.md): the host takes only PS3 game files for
+    it (a .bin only as EBOOT.BIN, in any letter case), reports the console, a boot parallel-ps3
+    refuses for the missing firmware as errorCode bios,
+    and any other failed load as core; it gives the core a DualShock 3 (RETRO_DEVICE_JOYPAD) and its
+    own renderer, network, PSN and UPnP values whatever the launcher asks, keeps them out of status
+    and refuses them through option, while an option it does not fix still reaches the core. A
+    firmware the core finds too old is bios too. It refuses lockstep (capability ps1Lockstep) and
+    answers saveState with false for a PS3 game. A PS1 game after it in the same host
+    is a PS1 game again."""
+    session = Session(program, core, log)
+    try:
+        work = session.work
+        system = Path(session.paths['system'])
+        (system / 'fake-ps3').write_bytes(b'')
+        elf = work / 'discs' / 'EBOOT.elf'
+        elf.write_bytes(b'\x7fELF' + bytes(60))
+        ps3 = {'console': 'ps3', 'core': session.paths['core'], 'disc': str(elf), 'system': str(system),
+               'saves': session.paths['saves']}
+        asked = {'rpcs3_renderer': 'opengl', 'rpcs3_network_enabled': 'enabled', 'rpcs3_psn_status': 'rpcn',
+                 'rpcs3_upnp': 'enabled'}
+
+        refused = [dict(ps3, disc=str(work / 'discs' / 'game.pkg')), dict(ps3, disc=str(work / 'discs' / 'game.cue')),
+                   dict(ps3, disc=str(work / 'discs' / 'DATA.BIN')), dict(ps3, disc=str(work / 'discs' / 'XEBOOT.BIN')),
+                   dict(ps3, disc=session.paths['playlist']), dict(ps3, initialDisc=0),
+                   dict(ps3, lockstep={'check': 1})]
+        for args in refused:
+            if session.error('start', args)['code'] != 'argument':
+                raise c.Failed(f'start {args} was not an argument error')
+
+        def ended(args):
+            session.call('start', args)
+            status = session.wait(lambda s: s and s['ended'], 10)
+            session.call('release')
+            return status
+
+        for name in ('EBOOT.BIN', 'eboot.bin'):
+            (work / 'discs' / name).write_bytes(b'ELF' + bytes(60))
+            status = ended(dict(ps3, disc=str(work / 'discs' / name)))
+            if status['errorCode'] != 'bios' or status.get('console') != 'ps3':
+                raise c.Failed(f'a PS3 game started from {name} gave {status}')
+
+        status = ended(dict(ps3, options=asked))
+        if (status['errorCode'] != 'bios' or status['error'] != 'No PS3 firmware is installed.' or status['ready'] or
+                status.get('console') != 'ps3' or status.get('core') != {'name': 'fake', 'version': '1'}):
+            raise c.Failed(f'a PS3 game with no firmware gave {status}')
+        (system / 'fake-ps3-fail').write_bytes(b'')
+        status = ended(ps3)
+        if status['errorCode'] != 'core' or status.get('console') != 'ps3':
+            raise c.Failed(f'a PS3 game the core could not load gave {status}')
+        (system / 'fake-ps3-fail').unlink()
+
+        (system / 'parallel-ps3').mkdir()
+        (system / 'parallel-ps3' / 'fake-ps3-firmware').write_bytes(b'')
+        (system / 'parallel-ps3' / 'fake-ps3-old-firmware').write_bytes(b'')
+        status = ended(ps3)
+        if (status['errorCode'] != 'bios' or
+                status['error'] != 'The installed PS3 firmware is too old for this game.'):
+            raise c.Failed(f'a PS3 game with too old a firmware gave {status}')
+        (system / 'parallel-ps3' / 'fake-ps3-old-firmware').unlink()
+        ports = system / 'fake-ps3-ports.txt'
+        if ports.exists():
+            ports.unlink()
+        session.start(str(elf), console='ps3', options=dict(asked, rpcs3_resolution_scale='150'))
+        status = session.wait(lambda s: s and s['ready'], 10)
+        if (status.get('console') != 'ps3' or set(asked) & set(status['options']) or
+                status['options'].get('rpcs3_resolution_scale', {}).get('activeValue') != '150'):
+            raise c.Failed(f'a running PS3 game gave {status}')
+        given = (system / 'fake-ps3-options.txt').read_text(encoding='utf-8').splitlines()
+        if given != ['rpcs3_renderer=vulkan', 'rpcs3_network_enabled=disabled', 'rpcs3_psn_status=disabled',
+                     'rpcs3_upnp=disabled', 'rpcs3_resolution_scale=150']:
+            raise c.Failed(f'the core was given {given}')
+        for key, value in asked.items():
+            if session.call('option', {'key': key, 'value': value}) is not False:
+                raise c.Failed(f'option took {key} {value}, which the host fixes')
+        if session.call('connectedPorts', 2) is not True:
+            raise c.Failed('a PS3 game did not take a second controller')
+        if session.call('lockstep', {'check': 1}) is not False:
+            raise c.Failed('a PS3 game entered lockstep')
+        if session.call('saveState', {'path': str(work / 'states' / 'a.state')}) is not False:
+            raise c.Failed('a PS3 game took saveState, which the host does not offer for PS3 yet')
+        session.wait(lambda s: '1 1' in ports.read_text(encoding='utf-8').splitlines(), 5)
+        devices = ports.read_text(encoding='utf-8').splitlines()
+        if devices[0] != '0 1' or '1 0' not in devices:
+            raise c.Failed(f'the PS3 controller ports were set to {devices}, not the DualShock 3 (1)')
+        session.call('stop')
+        session.wait(lambda s: s['ended'], 5)
+        session.call('release')
+
+        session.start()
+        status = session.wait(lambda s: s and s['ready'], 10)
+        if status.get('console') != 'ps1':
+            raise c.Failed(f'a PS1 game after a PS3 game gave {status}')
+        session.call('stop')
+        session.wait(lambda s: s['ended'], 5)
+        session.call('release')
+    finally:
+        session.close()
+
+
 def core_for_other_console(program, core, log):
     """A core whose library_name is one the host is built with for the other console (protocol.md
     "start") ends the game with errorCode core and no status.core before it loads a game; a name
@@ -1338,7 +1438,9 @@ def core_for_other_console(program, core, log):
     try:
         for name, console, loads in (('ParaLLEl PS2', 'ps1', False), ('SwanStation', 'ps2', False),
                                      ('SwanStation Debug', 'ps2', False), ('ParaLLEl PS2', 'ps2', True),
-                                     ('SwanStation', 'ps1', True), ('ParaLLEl PS2 ', 'ps1', True)):
+                                     ('SwanStation', 'ps1', True), ('ParaLLEl PS2 ', 'ps1', True),
+                                     ('ParaLLEl PS3', 'ps1', False), ('ParaLLEl PS3', 'ps2', False),
+                                     ('ParaLLEl PS2', 'ps3', False), ('SwanStation', 'ps3', False)):
             os.environ['FAKE_CORE_NAME'] = name
             session = Session(program, core, log)
             try:
@@ -1350,6 +1452,9 @@ def core_for_other_console(program, core, log):
                 if console == 'ps2':
                     disc = str(session.work / 'discs' / 'game.iso')
                     Path(disc).write_bytes(b'\0' * 2048)
+                if console == 'ps3':
+                    disc = str(session.work / 'discs' / 'EBOOT.elf')
+                    Path(disc).write_bytes(b'\x7fELF' + bytes(60))
                 session.call('start', {'console': console, 'core': session.paths['core'], 'disc': disc,
                                        'system': session.paths['system'], 'saves': session.paths['saves']})
                 status = session.wait(lambda s: s and (s['ready'] or s['ended']), 10)
@@ -1765,7 +1870,7 @@ def main():
     tests = {test.__name__: test for test in (
         stuck_core, unloadable, core_identity, game_timing, restart_option, labels_not_utf8, memory_card, card_wrong_size, ring_growth, epochs,
         launcher_stops_reading, launcher_exits, log_lines_with_paths, core_data_bounds, option_keys_not_utf8,
-        rumble_and_ports, discs, wrong_parent, no_dll_from_working_directory, ps2_game, core_for_other_console,
+        rumble_and_ports, discs, wrong_parent, no_dll_from_working_directory, ps2_game, ps3_game, core_for_other_console,
         save_states, state_card_rollback, slow_load_setup, late_load)}
     for test in (many_games, gpu_limits, ps2_limits, ps2_vr_off, gpu_network, performance):
         tests[test.__name__] = lambda program, core, log, test=test: test(program, core, log, options.require_gpu)

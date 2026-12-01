@@ -5,13 +5,14 @@
 
 The host implements [protocol version 1](protocol.md) with the `ps1`,
 `coreIdentity`, `gameTiming`, `ps2` ([ps2.md](ps2.md) for PS2), `ps1Lockstep`,
-`saveStates`, `ps2ResolutionLimits` and `gamePerformance` capabilities. It is a small C++17
+`saveStates`, `ps2ResolutionLimits`, `gamePerformance` and `ps3` ([ps3.md](ps3.md) for PS3)
+capabilities. It is a small C++17
 program with three threads:
 
 | Thread | Does |
 | --- | --- |
 | Control (`main`) | Reads each message, answers calls and pings in order, and enforces the connection's order rules |
-| Game | Started once the `start` reply is sent. Opens the core and the disc, then `retro_init`, `retro_load_game` and `retro_run` paced to the core's frame rate, or in lockstep one `retro_run` per step. `ApplyTiming` takes the core's `timing.fps` and `retro_get_region` once the game has loaded and again between frames after `SET_SYSTEM_AV_INFO`, also while the game is paused, so pacing and `status.timing` use the same rate (60 when the core gives none above 1 and below 1000). Publishes frames and sends `ring`, `frame`, `rumble` and `sync`. It marks each frame (`in_frame_`), and the control thread's `lockstep` calls wait on a condition variable for the frame to end, so the change falls between two frames |
+| Game | Started once the `start` reply is sent. Runs the core on a thread of its own and, once that thread has ended, unloads it: the system runs the core's thread-local destructors as the thread that called the core ends (on Windows its fiber-local storage callbacks), and parallel-ps3 crashed the host when its callback ran after that same thread had unloaded it; the control thread never waits for an unload, and the thread logs how long it took. On that thread it opens the core and the disc, then `retro_init`, `retro_load_game` and `retro_run` paced to the core's frame rate, or in lockstep one `retro_run` per step. `ApplyTiming` takes the core's `timing.fps` and `retro_get_region` once the game has loaded and again between frames after `SET_SYSTEM_AV_INFO`, also while the game is paused, so pacing and `status.timing` use the same rate (60 when the core gives none above 1 and below 1000). Publishes frames and sends `ring`, `frame`, `rumble` and `sync`. It marks each frame (`in_frame_`), and the control thread's `lockstep` calls wait on a condition variable for the frame to end, so the change falls between two frames |
 | Watch | Every 100 ms: the 5 s write limit, the stall and first-frame game limits, the `stop` limit, and the 10 s limit for leaving |
 
 On Linux and macOS a fourth thread waits for `SIGTERM` (sent by
@@ -35,10 +36,12 @@ through kqueue. On Windows a thread waits on the launcher's process handle.
 | [`src/platform_posix.cpp`](../src/platform_posix.cpp), [`src/platform_windows.cpp`](../src/platform_windows.cpp) | The control stream, process setup, watching the launcher, shared memory, loading the core and files |
 | [`src/audio.cpp`](../src/audio.cpp) | Sound output through miniaudio: the cushion between the game and the device, its rate control, fades and cuts (see "Sound" below), opening the device at its own rate or 48 kHz, and the ramped volume, mute and pause |
 | [`tests/audio_test.cpp`](../tests/audio_test.cpp) | Drives the cushion with a simulated device clock and simulated frame timing, with no sound device (see "Tests" below) |
-| [`cores/apply-core-patches.sh`](../cores/apply-core-patches.sh), [`cores/apply-swanstation-patches.sh`](../cores/apply-swanstation-patches.sh), [`cores/patches`](../cores/patches) | The host's SwanStation and LRPS2 patches and the script that applies them; the SwanStation script runs it for `swanstation` (see "SwanStation patches" and "LRPS2 patches" below) |
+| [`cores/apply-core-patches.sh`](../cores/apply-core-patches.sh), [`cores/apply-swanstation-patches.sh`](../cores/apply-swanstation-patches.sh), [`cores/patches`](../cores/patches) | The host's SwanStation, LRPS2 and parallel-ps3 patches and the script that applies them; the SwanStation script runs it for `swanstation` (see "SwanStation patches", "LRPS2 patches" and "parallel-ps3 patches" below) |
+| [`cores/ps3-built-with.sh`](../cores/ps3-built-with.sh) | Run by `ps3-core.yml` where parallel-ps3 is built, before it is built: writes the paragraph of `SOURCE-ps3.txt` that names the image or toolchain and each library from outside the core's tree linked into it, by package name and version, with the address of its source, which it checks answers; on Windows it also copies those MSYS2 packages' licences ([ps3.md](ps3.md) "Releases") |
+| [`.github/workflows/ps3-core.yml`](../.github/workflows/ps3-core.yml), [`tests/ps3_core.py`](../tests/ps3_core.py), [`.github/actions/ps3-test-vulkan`](../.github/actions/ps3-test-vulkan/action.yml) | Builds parallel-ps3 at `PS3_COMMIT` with the `ps3-*` patches and its own scripts on Windows, Linux and macOS arm64, keeps each core in the Actions cache (not for a tag), runs it through the host with no firmware on a software Vulkan driver, which the action sets up, and checks that every system reports the same core (see "Tests" below and [ps3.md](ps3.md) "The core") |
 | [`tools/core_identity.py`](../tools/core_identity.py) | Computes the core build identity from the SwanStation or LRPS2 commit and `cores/patches` without a build, and compares what each system's core reported ([netplay.md](netplay.md) "Core build identity") |
 | [`tools/package_release.py`](../tools/package_release.py) | Packs, lists and checks a release (see "Releases" below) |
-| [`tests/package_release_test.py`](../tests/package_release_test.py) | Checks which repository and commit the packer names in `SOURCE.txt` ("Releases", "Which source"), and that `--check` refuses unsafe zip entries, any file that differs from `SHA256SUMS` or its `.files`, mixed versions, a `SOURCE.txt` naming another source, a `.files` without SwanStation, LRPS2 in the host package, an LRPS2 package without a host package, in only some systems, missing with `--lrps2-commit` or holding a name the host package holds, and a core without its build identity ("Result"), and how `--mit-notice` and `--bsd-notice` gather MIT and BSD notices ("Licences in a zip") |
+| [`tests/package_release_test.py`](../tests/package_release_test.py) | Checks which repository and commit the packer names in `SOURCE.txt` ("Releases", "Which source"), and that `--check` refuses unsafe zip entries, any file that differs from `SHA256SUMS` or its `.files`, mixed versions, a `SOURCE.txt` naming another source, a `.files` without SwanStation, LRPS2 in the host package, an LRPS2 package without a host package, in only some systems, missing with `--lrps2-commit` or holding a name the host package holds, and a core without its build identity ("Result"), and how `--mit-notice` and `--bsd-notice` gather MIT and BSD notices ("Licences in a zip"); and the `ps3` package: its files on each system, MoltenVK only and always on macOS, licences under `licenses/ps3-`, `SOURCE-ps3.txt` with the `--ps3-built-with` paragraph it requires, and what `--check --ps3-commit` refuses ([ps3.md](ps3.md) "Releases") |
 
 ## Choices made for version 1
 
@@ -697,6 +700,16 @@ A crash gives none of these, so the tests expect the exact code.
     with `restart` `true`; the `lockstep` method returns `false` for it; and a
     PS1 game after it in the same host is `console` `ps1` with SwanStation's
     analog controller;
+  - a PS3 game (`ps3_game`, [ps3.md](ps3.md)): `start` refuses a `.pkg`, a
+    PS1 disc, an `.m3u`, `initialDisc` and `lockstep`; a PS3 game whose boot
+    the core refuses for the missing firmware ends with `bios` and `No PS3
+    firmware is installed.`, one the core cannot load with `core`, both with
+    `console` `ps3`; a running one gets `RETRO_DEVICE_JOYPAD` (parallel-ps3's
+    DualShock 3) on each connected port and the host's own renderer, network,
+    PSN and UPnP values whatever `start.options` asks, none of which
+    `status.options` lists or `option` takes, while `rpcs3_resolution_scale`
+    reaches the core as asked; the `lockstep` method returns `false` for it;
+    and a PS1 game after it in the same host is `console` `ps1`;
   - save states (`save_states`, capability `saveStates`): `saveState` and
     `loadState` return `false` with no game loaded and are `argument` errors
     for a bad argument, a game started without `start.states`, a path outside
@@ -883,6 +896,19 @@ A crash gives none of these, so the tests expect the exact code.
   the host exits with 0. `real-core.yml`'s `ps2` jobs run it on both Ubuntus,
   macOS and Windows with LRPS2 built at `LRPS2_COMMIT`, and `same-ps2-core`
   checks that all four wrote the same `status.core`.
+- [`tests/ps3_core.py`](../tests/ps3_core.py) runs the real parallel-ps3
+  through the host as a PS3 game with no firmware, since there is none it may
+  use ([ps3.md](ps3.md) "The firmware"). Its game is a PowerPC64 ELF the test
+  writes, a branch to itself. `welcome` lists `ps3`; the game ends before a
+  first frame with `bios`, `No PS3 firmware is installed.`, `console` `ps3`
+  and `status.core` `ParaLLEl PS3`, whose version names the commit
+  `--expect-core-commit` gives, and `status.options` lists none of the
+  options the host fixes; the core loads again for four more games; and the
+  host exits with 0. `ps3-core.yml` runs it on Ubuntu 22.04 and 24.04,
+  Windows x64 and macOS arm64 with the core built at `PS3_COMMIT` and the
+  `ps3-*` patches, and `same-ps3-core` checks that the three systems wrote the
+  same `status.core`; `release.yml`'s `ps3-run` runs it again from each
+  system's packaged host and PS3 package.
 - [`tests/fake_host.py`](../tests/fake_host.py) is the fake host of
   protocol.md "Fixtures", for testing a launcher; see below.
   [`tests/fake_host_selftest.py`](../tests/fake_host_selftest.py) tests it
@@ -1043,6 +1069,55 @@ python3 tests/ps2_core.py --host build/anyps5-retro-host --core lrps2/build/bin/
 The library is `lrps2/build/bin/pcsx2_libretro.so` on Linux,
 `lrps2/build/libretro/pcsx2_libretro.dylib` on macOS and
 `lrps2/build/libretro/Release/pcsx2_libretro.dll` with Visual Studio.
+
+## parallel-ps3 patches
+
+The host's parallel-ps3, the PS3 core ([ps3.md](ps3.md) "The core"), is
+upstream
+[libretro-fork/parallel-ps3](https://github.com/libretro-fork/parallel-ps3) at
+`PS3_COMMIT` (in `ps3-core.yml`) with the `ps3-*` patches in
+[`cores/patches`](../cores/patches), applied by
+[`cores/apply-core-patches.sh`](../cores/apply-core-patches.sh) `ps3` by the
+same rules as LRPS2's above: byte order, a clean checkout, git's index, the
+`anyps5-core-source.txt` manifest (its second line is `ps3 <commit>`), and the
+dated notices that `tools/core_identity.py` checks, here for GPL-2.0 section
+2(a). C and C++ files take the notice as a `/* */` comment, which C89 headers
+accept too; CMake, Makefile and shell files as a `#` line, a script's after
+its first line. parallel-ps3 has CRLF files (`rpcs3/Crypto/utils.cpp`), so the
+PS3 patches are `-text` in [`.gitattributes`](../.gitattributes): kept byte
+for byte, carriage returns and all, the same in every checkout. The patches
+are GPL-2.0-only ([REUSE.toml](../REUSE.toml)), as the core is. They are made
+from the commits that tested them; a patch that upstream takes in an
+equivalent form is dropped when `PS3_COMMIT` moves.
+
+| Patch | What it changes |
+| --- | --- |
+| [`ps3-01-macos-build`](../cores/patches/ps3-01-macos-build.patch) | Makes the core build on macOS with its own buildbot script: the LLVM tree's TableGen gets the SDK (`HOST_CXX` with `LLVM_TREE_TARGET_FLAGS`), the Makefile hands Apple's `ar` the objects instead of a response file it never wrote, the Vulkan target finds MoltenVK's headers, libretro-common's headers come in as system headers and three core headers drop C casts their conversions did not need (clang applies `-Werror=old-style-cast` inside `extern "C"`; GCC does not), CMake's lists gain the eight C files the Makefile builds, and RtMidi and Fusion are built static |
+| [`ps3-02-windows-includes`](../cores/patches/ps3-02-windows-includes.patch) | Includes `<vector>`, `<system_error>`, `<exception>` and `<iterator>` where five files use them: MSYS2 clang64's libc++ no longer brings them in through other headers, and the Windows core stopped compiling |
+| [`ps3-03-macos-portability-enumeration`](../cores/patches/ps3-03-macos-portability-enumeration.patch) | Asks for `VK_KHR_portability_enumeration` only where it is offered. With no Vulkan context from the frontend the core makes its own device, on macOS by opening MoltenVK, which offers no such extension (the Vulkan loader does), so every instance failed with "no Vulkan driver" |
+| [`ps3-04-windows-thread-stacks`](../cores/patches/ps3-04-windows-thread-stacks.patch) | Gives each thread an 8 MiB stack on Windows, as macOS already asks for and Linux gives by default. `_beginthreadex` with size 0 takes the executable's reserve, Windows' 1 MiB in the host, and `rsx::shaders_cache<vk::pipeline_props, vk::program_cache>::load` overflowed the RSX thread (`0xC00000FD`, found with a symbol build under `cdb`) |
+| [`ps3-05-moltenvk-checksum`](../cores/patches/ps3-05-moltenvk-checksum.patch) | Checks `MoltenVK-macos.tar` v1.4.2 against its release's SHA-256 before unpacking it, since the macOS package ships that `libMoltenVK.dylib` |
+| [`ps3-06-linux-static-libstdcxx`](../cores/patches/ps3-06-linux-static-libstdcxx.patch) | Links libstdc++ and libgcc into the Linux core (`-static-libstdc++ -static-libgcc`): the core's image has a newer libstdc++ than Ubuntu 22.04, so the core needed `GLIBCXX_3.4.32` and did not load there |
+| [`ps3-07-dma-manager-never-started`](../cores/patches/ps3-07-dma-manager-never-started.patch) | Lets `rsx::dma_manager` sync and stop with no offloader: the renderer needs it when it is made, but its offload thread starts only with the RSX thread, so a boot stopped before that (one refused for missing firmware) destroyed `VKGSRender`, whose destructor synced a null offloader, and the Emulation Join Thread crashed now and then (`SIGSEGV` in `dma_manager::sync`, found under gdb with a symbol build) |
+
+To build the core as `ps3-core.yml` does, on Linux (Docker; about an hour):
+
+```bash
+git init -q ps3
+git -C ps3 config core.autocrlf false
+git -C ps3 fetch -q --depth 1 https://github.com/libretro-fork/parallel-ps3.git <PS3_COMMIT>
+git -C ps3 checkout -q FETCH_HEAD
+bash cores/apply-core-patches.sh ps3 ps3
+sed -i 's#url = \.\./\.\./#url = https://github.com/#' ps3/.gitmodules
+git -C ps3 submodule -q sync
+mkdir -p ps3-out
+docker run -v "$PWD/ps3:/rpcs3" -v "$PWD/ps3-out:/root/artifacts" --env-file ps3/.ci/docker.env \
+  -e ARTDIR=/root/artifacts -e COMPILER=clang -e KEEP_SYMBOLS=0 <PS3_LINUX_IMAGE> /rpcs3/.ci/build-libretro.sh
+```
+
+and on Windows `.ci/build-windows-clang-libretro.sh` under MSYS2 clang64, on
+macOS `ARCH=arm64 .ci/build-macos-libretro.sh` with Xcode 16.0, from the
+patched checkout.
 
 ## Testing a launcher with the fake host
 
@@ -1254,6 +1329,34 @@ release can be packed and checked by hand the same way.
   | jo_mpeg (EyeToy), mymc's ECC (memory cards), dr_flac as rflac | public domain (rflac: or MIT No Attribution) | none needed |
   | libretro-common's `compat_ifaddrs` (BSD) | BSD | not built: only Android's DEV9 uses it |
   | `cmake/TargetArch.cmake` (BSD) | BSD | build script only, not in the binary; the source archive keeps it |
+  | parallel-ps3's own code (RPCS3; a few files say GPL-2.0-or-later, taken as GPL-2.0) | GPL-2.0-only | `licenses/ps3-GPL-2.0-only.txt` (its `LICENSE`) |
+  | asmjit | Zlib | `licenses/ps3-asmjit-Zlib.txt` (its `LICENSE.md`) |
+  | libusb 1.0.26, built static | LGPL-2.1-or-later | `licenses/ps3-libusb-LGPL-2.1-or-later.txt` (its `COPYING`); its source is in the source archive |
+  | RtMidi, Fusion | MIT | `licenses/ps3-rtmidi-MIT.txt`, `licenses/ps3-fusion-MIT.txt` |
+  | LLVM (built from the tree on macOS; the image's on Linux, clang64's on Windows) | Apache-2.0 WITH LLVM-exception | `licenses/ps3-llvm-Apache-2.0-WITH-LLVM-exception.txt` (the tree's `LICENSE.TXT`) |
+  | LLVM's regex (Henry Spencer, UC Berkeley), BLAKE3 | BSD-3-Clause and Spencer-94; CC0-1.0 OR Apache-2.0 | `licenses/ps3-llvm-regex-BSD-3-Clause.txt` (`COPYRIGHT.regex`), `licenses/ps3-llvm-blake3.txt` |
+  | Vulkan headers (headers only) | Apache-2.0 OR MIT | `licenses/ps3-vulkan-headers.txt` (`LICENSE.md`) and `licenses/ps3-vulkan-headers-Apache-2.0.txt` (fetched) |
+  | libretro-common, in parallel-ps3 | MIT | `licenses/ps3-libretro-common-MIT.txt` (`--mit-notice`) |
+  | libretro-common's rh264 (OpenH264 tables) | MIT and BSD-2-Clause | `licenses/ps3-h264-MIT.txt`, `licenses/ps3-h264-OpenH264-BSD-2-Clause.txt` (its two `COPYING` files, as its `README.licenses` asks) |
+  | Khronos' GL headers, AMD FidelityFX FSR1, unordered_dense, LUrlParser | MIT | `licenses/ps3-khronos-gl-MIT.txt`, `-fidelityfx-fsr-MIT.txt`, `-unordered-dense-MIT.txt`, `-lurlparser-MIT.txt` (`--mit-notice`) |
+  | sse2neon (macOS arm64 only) | MIT | `licenses/ps3-sse2neon-MIT.txt`: its contributors and grant, cut from the header, which has no copyright line |
+  | MoltenVK 1.4.2 (macOS package only, beside the core) | Apache-2.0 | `licenses/ps3-moltenvk-Apache-2.0.txt` (its release's `LICENSE`) |
+  | clang64's LLVM, compiler-rt, libc++, libunwind, zlib, zstd, winpthreads and mingw-w64 CRT (Windows core only, linked static) | Apache-2.0 WITH LLVM-exception; Zlib; BSD-3-Clause OR GPL-2.0; MIT AND BSD-3-Clause; ZPL-2.1 and others (the CRT's `COPYING.MinGW-w64.txt`) | `licenses/ps3-clang64-*` (what each MSYS2 package installs under `share/licenses`, copied as the core is built); `SOURCE-ps3.txt` names each package's version and source |
+  | libstdc++ and libgcc of GCC 13 (Linux core only, linked static by `ps3-06`) | GPL-3.0-or-later WITH GCC-exception-3.1 | none in the zip; `SOURCE-ps3.txt` names the image's packages, their versions and their source |
+  | the libpng-derived gamma code in `cellPngDec_rows.c` | libpng-2.0 | none needed in a binary; the source archive keeps it |
+  | dr_flac as rflac, MD5 (Peslyak), base64 (Sherif) in libretro-common | Unlicense or MIT-0; public domain; Zlib | none needed (Zlib's notice is for source only) |
+  | ConvertUTF, in LLVM | Unicode notice | carried by the source archive; asked of the maintainers on #32 |
+  | libretro-common's WMA decoder (adapted from WaxFlow) | MIT | `licenses/ps3-libretro-common-wma-MIT.txt`, `-wma-WaxFlow-MIT.txt`, `-wma-PROVENANCE.md`: the `COPYING.MIT`, `COPYING.MIT.WaxFlow` and `PROVENANCE.md` its headers name, which the core's copy lacks, taken from RetroArch's libretro-common at a fixed commit and checked by SHA-256, as RetroArch ships them (the maintainers' answer on #32) |
+  | libretro-common's `rmp3.c` (from minimp3) and `rvorbis.c` (from stb_vorbis) | CC0-1.0; MIT or Unlicense | `licenses/ps3-libretro-common-rmp3-minimp3-CC0-1.0.txt`, `-rvorbis-stb_vorbis-MIT-or-Unlicense.txt`: neither file states a licence, in RetroArch either, so the package carries the licences of the projects each says it comes from, at fixed commits, checked by SHA-256 |
+  | the SHA-1 code in libretro-common's `lrc_hash.c` (Paul E. Jones) | MIT, the file's own | `licenses/ps3-libretro-common-lrc_hash-sha1.txt`: the copyright the file keeps for it, cut from the file; the file's MIT notice is in `ps3-libretro-common-MIT.txt` |
+  | OpenCV | Apache-2.0 | not linked (`3rdparty::opencv` is linked by no target) |
+
+  The parallel-ps3 rows come from reading the core's CMake targets at
+  `PS3_COMMIT` (b5be01e: `rpcs3_libretro` links `rpcs3_emu`, Fusion,
+  `3rdparty::llvm`, asmjit, OpenGL and Vulkan headers, libusb, libretro-common
+  and RtMidi) and each component's licence file at its pinned submodule
+  commit. Moving `PS3_COMMIT`, or adding a patch that links something new,
+  means reading them again.
 
   This list comes from reading every source file's licence statement in
   LRPS2's tree at `LRPS2_COMMIT` (c0d39a58e) outside `tests/` and `.github/`;

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 AnyPS5 Desktop contributors
 
 """Packs one package of one system's host release as protocol.md "Finding and checking the host"
-says: the host package, or the package of a core that ships on its own (today only LRPS2).
+says: the host package, or the package of a core that ships on its own (LRPS2 and parallel-ps3).
 
     python3 tools/package_release.py --version 1.1.0 --system windows-x64 --host <host> --core <core>
         --core-licence <SwanStation's LICENSE> [--core-notices <SwanStation's dep folder>]
@@ -24,7 +24,22 @@ files of that folder as licenses/lrps2-3rdparty/<path with - for />. Every name 
 and SOURCE-lrps2.txt must start with licenses/lrps2-, so it unpacks beside the host package without
 writing over any of its files.
 
-Either package also takes each --notice NAME=PATH as licenses/NAME, each
+    python3 tools/package_release.py --version 1.1.0 --system macos-arm64 --ps3-core <parallel-ps3>
+        --ps3-core-licence <parallel-ps3's GPL-2.0 text> --ps3-repository <url> --ps3-commit <sha>
+        --ps3-built-with <what the core was built with> [--moltenvk <libMoltenVK.dylib> --moltenvk-licence <MoltenVK's LICENSE>]
+        [--host-repository <url>] [--host-commit <sha>] --out <folder>
+
+writes the PS3 package, anyps5-retro-host-<version>-<system>-ps3.zip and its .files, the same way:
+parallel-ps3 (the PS3 core), its licence, SOURCE-ps3.txt, which names the core's repository and
+commit and the host's ps3-*.patch files applied to it, with the date they last modified it, and
+the text of --ps3-built-with: the toolchain or image the core was built with, and each library
+from outside the core's tree that is linked into it, by package name and version, with where its
+source is fetched (ps3-core.yml writes it as it builds the core). For macos-arm64 and only there, MoltenVK as libMoltenVK.dylib beside the core with
+its licence as licenses/ps3-moltenvk-Apache-2.0.txt, since macOS has no Vulkan of its own and the
+core opens libMoltenVK.dylib by name (docs/ps3.md "Drawing"). Every licence is under
+licenses/ps3-.
+
+Every package also takes each --notice NAME=PATH as licenses/NAME, each
 --mit-notice NAME=PATH (a source file or a folder of them) as licenses/NAME: every distinct MIT
 grant those files state, after the distinct copyright lines of the files that state it, for MIT
 code whose notice is only in its source, and each --bsd-notice NAME=PATH as licenses/NAME: every
@@ -93,7 +108,9 @@ SYSTEMS = {
     'macos-arm64': ('anyps5-retro-host', '.dylib'),
 }
 HOST_CORE = ('swanstation', 'swanstation_libretro')
-CORE_PACKAGES = {'lrps2': 'pcsx2_libretro'}
+CORE_PACKAGES = {'lrps2': 'pcsx2_libretro', 'ps3': 'parallel_ps3_libretro'}
+# The Vulkan library the PS3 package carries beside the core on the systems that have none.
+PS3_VULKAN = {'macos-arm64': 'libMoltenVK.dylib'}
 VERSION = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+$')
 COMMIT = re.compile(r'^[0-9a-f]{40}$')
 TIME = (1980, 1, 1, 0, 0, 0)
@@ -248,6 +265,38 @@ def lrps2_source_text(version, system, host_repository, host_commit, lrps2_commi
     )
 
 
+def ps3_source_text(version, system, host_repository, host_commit, ps3_repository, ps3_commit, modified,
+                    built_with):
+    moltenvk = (f'{PS3_VULKAN[system]} is MoltenVK (Apache-2.0), unmodified, from its release by the\n'
+                'Khronos Group at https://github.com/KhronosGroup/MoltenVK, which parallel-ps3\n'
+                'opens as its Vulkan library.\n') if system in PS3_VULKAN else ''
+    return (
+        f'The PS3 package of anyps5-retro-host {version} for {system}\n'
+        '\n'
+        'EXPERIMENTAL: PS3 support is a preview.\n'
+        '\n'
+        'parallel_ps3_libretro (GPL-2.0-only) is parallel-ps3, the PS3 core, built from\n'
+        f'{ps3_repository} at commit {ps3_commit},\n'
+        'the commit this host release was tested with, with the ps3-*.patch files in the\n'
+        'cores/patches of anyps5-retro-host applied in the byte order of their names, and\n'
+        'built with the core\'s own build scripts.\n'
+        f'parallel-ps3 was modified by AnyPS5 Desktop contributors, last on {modified};\n'
+        'each patch and each file it changes say what was changed and when.\n'
+        '\n'
+        f'{built_with}'
+        '\n'
+        f'{moltenvk}'
+        'It is loaded by anyps5-retro-host, built from\n'
+        f'{host_repository} at commit {host_commit}.\n'
+        'No PS3 firmware is in this package; parallel-ps3 needs the player\'s own PS3UPDAT.PUP.\n'
+        f'This package is unpacked beside the host package of anyps5-retro-host {version}.\n'
+        '\n'
+        'The complete source of parallel-ps3, with its submodules and the host\'s source, is\n'
+        f'published beside this zip in the release as anyps5-retro-host-{version}-source.tar.gz.\n'
+        'licenses/ holds the licences of parallel-ps3 and of the libraries in this package.\n'
+    )
+
+
 def notices(args):
     return [*extra_notices(args.notice), *mit_notices(args.mit_notice), *bsd_notices(args.bsd_notice)]
 
@@ -285,6 +334,46 @@ def lrps2_files(args, host_repository, host_commit):
          PLAIN),
         *licences,
     ]
+
+
+def ps3_files(args, host_repository, host_commit):
+    vulkan = PS3_VULKAN.get(args.system)
+    if (args.moltenvk is not None or args.moltenvk_licence is not None) != (vulkan is not None):
+        raise SystemExit(f'--moltenvk and --moltenvk-licence are {"needed" if vulkan else "refused"} for {args.system}')
+    if vulkan and (args.moltenvk is None or args.moltenvk_licence is None):
+        raise SystemExit('--moltenvk and --moltenvk-licence go together')
+    repository = public_url(args.ps3_repository)
+    if repository is None:
+        raise SystemExit(f'--ps3-repository {args.ps3_repository} is not a published repository')
+    built_with = built_with_text(args.ps3_built_with)
+    licences = [
+        ('licenses/ps3-GPL-2.0-only.txt', Path(args.ps3_core_licence).read_bytes(), PLAIN),
+        *([('licenses/ps3-moltenvk-Apache-2.0.txt', Path(args.moltenvk_licence).read_bytes(), PLAIN)] if vulkan else []),
+        *notices(args),
+    ]
+    outside = [name for name, _, _ in licences if not name.startswith('licenses/ps3-')]
+    if outside:
+        raise SystemExit(f'the PS3 package names each licence licenses/ps3-<name>, not {outside[0]}')
+    return [
+        (library(args.system, CORE_PACKAGES['ps3']), Path(args.ps3_core).read_bytes(), PLAIN),
+        *([(vulkan, Path(args.moltenvk).read_bytes(), PLAIN)] if vulkan else []),
+        (source_name('ps3'),
+         ps3_source_text(args.version, args.system, host_repository, host_commit, repository,
+                         args.ps3_commit, core_identity.modified('ps3'), built_with).encode('utf-8'),
+         PLAIN),
+        *licences,
+    ]
+
+
+def built_with_text(path):
+    """The text of --ps3-built-with for SOURCE-ps3.txt: UTF-8 lines ending in a newline, not blank."""
+    try:
+        text = Path(path).read_bytes().decode('utf-8')
+    except UnicodeDecodeError:
+        raise SystemExit(f'--ps3-built-with {path} is not UTF-8')
+    if not text.strip() or not text.endswith('\n') or '\r' in text:
+        raise SystemExit(f'--ps3-built-with {path} must be lines of text, each ending in a newline')
+    return text
 
 
 def extra_notices(entries):
@@ -459,20 +548,20 @@ def write_zip(path, files):
             archive.writestr(info, data, compresslevel=9)
 
 
-def package(args, lrps2):
+def package(args, kind):
     if args.system not in SYSTEMS:
         raise SystemExit(f'--system must be one of {", ".join(SYSTEMS)}')
     if not VERSION.match(args.version):
         raise SystemExit('--version must be <major>.<minor>.<patch>')
-    for name in ('host_commit', 'swanstation_commit', 'lrps2_commit'):
+    for name in ('host_commit', 'swanstation_commit', 'lrps2_commit', 'ps3_commit'):
         value = getattr(args, name)
         if value is not None and not COMMIT.match(value):
             raise SystemExit(f'--{name.replace("_", "-")} must be a full commit hash')
     host_repository, host_commit = host_source(ROOT, args.host_repository, args.host_commit)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    stem = f'anyps5-retro-host-{args.version}-{args.system}{"-lrps2" if lrps2 else ""}'
-    files = (lrps2_files if lrps2 else host_files)(args, host_repository, host_commit)
+    stem = f'anyps5-retro-host-{args.version}-{args.system}{f"-{kind}" if kind else ""}'
+    files = {None: host_files, 'lrps2': lrps2_files, 'ps3': ps3_files}[kind](args, host_repository, host_commit)
     write_zip(out / f'{stem}.zip', files)
     (out / f'{stem}.files').write_bytes(sums_text([(name, sha256(data)) for name, data, _ in files]).encode('utf-8'))
     print(f'{stem}.zip and {stem}.files written to {out}')
@@ -579,9 +668,9 @@ def entry_digest(archive, info, label, kept=None, needle=None):
     return digest.hexdigest(), found
 
 
-def check_package(folder, stem, system, package, needle, source_line):
+def check_package(folder, stem, system, package, needle, source_line, core_commit=None):
     """Checks one package's zip against its .files as check() says, and returns the names the
-    .files lists."""
+    .files lists. With core_commit, its SOURCE-<core>.txt must name the core built at that commit."""
     listed = parse_sums(read_list(folder / f'{stem}.files', f'{stem}.files'), allow_slash=True)
     if package is None:
         required = [SYSTEMS[system][0], library(system, HOST_CORE[1])]
@@ -590,6 +679,8 @@ def check_package(folder, stem, system, package, needle, source_line):
             raise SystemExit(f'{stem}.files lists {separate[0]}, which ships in a package of its own')
     else:
         required = [library(system, CORE_PACKAGES[package])]
+        if package == 'ps3' and system in PS3_VULKAN:
+            required.insert(0, PS3_VULKAN[system])
     if not all(name in listed for name in required):
         raise SystemExit(f'{stem}.files does not list {", ".join(required)}')
     core = required[-1]
@@ -610,7 +701,7 @@ def check_package(folder, stem, system, package, needle, source_line):
             mode = info.external_attr >> 16
             if info.create_system != 3 or not stat.S_ISREG(mode) or mode not in (EXECUTABLE, PLAIN):
                 raise SystemExit(f'{stem}.zip holds {info.filename!r}, which is not a plain file')
-            keep = source_line and info.filename == source and info.file_size <= MAX_LIST
+            keep = (source_line or core_commit) and info.filename == source and info.file_size <= MAX_LIST
             held[info.filename], found[info.filename] = entry_digest(
                 archive, info, f'{stem}.zip', source_blocks if keep else None,
                 needle.encode('ascii') if needle and info.filename == core else None)
@@ -622,26 +713,29 @@ def check_package(folder, stem, system, package, needle, source_line):
                              f'missing {missing}, not listed {extra}, different {changed}')
         if needle and not found[core]:
             raise SystemExit(f'{core} in {stem}.zip does not hold the core build identity {needle}')
-        if source_line:
+        if source_line or core_commit:
             if source not in held or archive.getinfo(source).file_size > MAX_LIST:
                 raise SystemExit(f'{stem}.zip holds no {source} that can be read')
             lines = b''.join(source_blocks).decode('utf-8', 'replace').splitlines()
-            if source_line not in lines:
+            if source_line and source_line not in lines:
                 raise SystemExit(f'the {source} in {stem}.zip does not name {source_line[:-1]}')
+            if core_commit and not any(line.endswith(f' at commit {core_commit},') for line in lines):
+                raise SystemExit(f'the {source} in {stem}.zip does not name the core at commit {core_commit}')
     print(f'{stem}: {len(listed)} files match{f", {core} is {needle}" if needle else ""}')
     return listed
 
 
 def check(folder, version=None, host_repository=None, host_commit=None, swanstation_commit=None,
-          lrps2_commit=None):
+          lrps2_commit=None, ps3_commit=None):
     """Checks a release folder as the module's docstring says. With version, every name must carry
     it; with host_repository and host_commit, every package's SOURCE.txt or SOURCE-<core>.txt must
     name that source; with swanstation_commit or lrps2_commit, that core in every package that holds
-    it must hold its core build identity, and with lrps2_commit every system must have LRPS2."""
+    it must hold its core build identity, and with lrps2_commit every system must have LRPS2; with
+    ps3_commit every system must have the PS3 package, whose SOURCE-ps3.txt names that commit."""
     if (host_repository is None) != (host_commit is None):
         raise SystemExit('--host-repository and --host-commit name the source to check together')
     for option, value in (('--host-commit', host_commit), ('--swanstation-commit', swanstation_commit),
-                          ('--lrps2-commit', lrps2_commit)):
+                          ('--lrps2-commit', lrps2_commit), ('--ps3-commit', ps3_commit)):
         if value is not None and not COMMIT.match(value):
             raise SystemExit(f'{option} must be a full commit hash')
     commits = {None: (HOST_CORE[0], swanstation_commit), 'lrps2': ('lrps2', lrps2_commit)}
@@ -686,14 +780,15 @@ def check(folder, version=None, host_repository=None, host_commit=None, swanstat
                              'but no host package for it')
         if having and having != hosts:
             raise SystemExit(f'some systems have the {package} package and others do not')
-        if package in needles and not having:
+        if (package in needles or (package == 'ps3' and ps3_commit is not None)) and not having:
             raise SystemExit(f'the release has no {package} package')
     names = {}
     for (system, package), kinds in sorted(stems.items(), key=lambda item: (item[0][0], item[0][1] or '')):
         stem = f'anyps5-retro-host-{released}-{system}{f"-{package}" if package else ""}'
         if kinds != {'zip', 'files'}:
             raise SystemExit(f'{stem} needs both its .zip and its .files')
-        listed = check_package(folder, stem, system, package, needles.get(package), source_line)
+        listed = check_package(folder, stem, system, package, needles.get(package), source_line,
+                               ps3_commit if package == 'ps3' else None)
         names.setdefault(system, []).extend(listed)
     for system, listed in sorted(names.items()):
         clash = unique_members(listed)
@@ -714,6 +809,12 @@ def main():
     parser.add_argument('--ps2-core')
     parser.add_argument('--ps2-core-licence')
     parser.add_argument('--ps2-core-notices', metavar='FOLDER')
+    parser.add_argument('--ps3-core')
+    parser.add_argument('--ps3-core-licence')
+    parser.add_argument('--ps3-repository', metavar='URL')
+    parser.add_argument('--ps3-built-with', metavar='FILE')
+    parser.add_argument('--moltenvk')
+    parser.add_argument('--moltenvk-licence')
     parser.add_argument('--notice', action='append', metavar='NAME=PATH')
     parser.add_argument('--mit-notice', action='append', metavar='NAME=PATH')
     parser.add_argument('--bsd-notice', action='append', metavar='NAME=PATH')
@@ -721,6 +822,7 @@ def main():
     parser.add_argument('--host-commit')
     parser.add_argument('--swanstation-commit')
     parser.add_argument('--lrps2-commit')
+    parser.add_argument('--ps3-commit')
     parser.add_argument('--out')
     parser.add_argument('files', nargs='*')
     args = parser.parse_args()
@@ -731,22 +833,30 @@ def main():
         if args.version is not None and not VERSION.match(args.version):
             raise SystemExit('--version must be <major>.<minor>.<patch>')
         check(args.check, args.version, args.host_repository, args.host_commit, args.swanstation_commit,
-              args.lrps2_commit)
+              args.lrps2_commit, args.ps3_commit)
         return
-    lrps2 = args.ps2_core is not None
-    if lrps2:
-        needed = ('version', 'system', 'ps2_core', 'ps2_core_licence', 'lrps2_commit', 'out')
-        other = ('host', 'core', 'core_licence', 'core_notices', 'swanstation_commit')
-    else:
-        needed = ('version', 'system', 'host', 'core', 'core_licence', 'swanstation_commit', 'out')
-        other = ('ps2_core_licence', 'ps2_core_notices', 'lrps2_commit')
+    own = {
+        None: ('host', 'core', 'core_licence', 'core_notices', 'swanstation_commit'),
+        'lrps2': ('ps2_core', 'ps2_core_licence', 'ps2_core_notices', 'lrps2_commit'),
+        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'ps3_built_with', 'moltenvk',
+                'moltenvk_licence'),
+    }
+    required = {
+        None: ('host', 'core', 'core_licence', 'swanstation_commit'),
+        'lrps2': ('ps2_core', 'ps2_core_licence', 'lrps2_commit'),
+        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'ps3_built_with'),
+    }
+    kind = 'lrps2' if args.ps2_core is not None else 'ps3' if args.ps3_core is not None else None
+    needed = ('version', 'system', *required[kind], 'out')
+    other = tuple(name for other_kind, names in own.items() if other_kind != kind for name in names)
     missing = [name for name in needed if getattr(args, name) is None]
     mixed = [name for name in other if getattr(args, name) is not None]
     if missing or mixed or args.files:
-        parser.error(f'packing the {"LRPS2" if lrps2 else "host"} package needs '
+        label = {None: 'host', 'lrps2': 'LRPS2', 'ps3': 'PS3'}[kind]
+        parser.error(f'packing the {label} package needs '
                      f'{", ".join("--" + name.replace("_", "-") for name in needed)}, and none of '
                      f'{", ".join("--" + name.replace("_", "-") for name in other)} or another file')
-    package(args, lrps2)
+    package(args, kind)
 
 
 if __name__ == '__main__':

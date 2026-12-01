@@ -142,8 +142,15 @@ def start_args(args, name=None):
         path(args.get(field), f'start.{field}')
     if 'states' in args:
         path(args['states'], 'start.states')
-    need(args.get('console', 'ps1') in ('ps1', 'ps2'), 'start.console must be "ps1" or "ps2"')
+    need(args.get('console', 'ps1') in ('ps1', 'ps2', 'ps3'), 'start.console must be "ps1", "ps2" or "ps3"')
     ps2 = args.get('console') == 'ps2'
+    ps3 = args.get('console') == 'ps3'
+    if ps3:
+        need('initialDisc' not in args, 'start.initialDisc is only for a PS1 game')
+        need('lockstep' not in args, 'start.lockstep is only for a PS1 game')
+        need(extension(args['disc'], '.iso', '.sfb', '.self', '.elf') or
+             args['disc'].replace('\\', '/').rsplit('/', 1)[-1].upper() == 'EBOOT.BIN',
+             "a PS3 game's start.disc is a .iso, .sfb, .self or .elf, or an EBOOT.BIN")
     if ps2:
         need('initialDisc' not in args, 'start.initialDisc is only for a PS1 game')
         need(extension(args['disc'], '.iso', '.chd', '.cso', '.zso', '.cue', '.elf'),
@@ -157,7 +164,7 @@ def start_args(args, name=None):
     if 'initialDisc' in args:
         integer(args['initialDisc'], 0, 127, 'start.initialDisc')
         need(extension(args['disc'], '.m3u') or args['disc'] == '${playlist}', 'initialDisc needs an .m3u disc')
-    elif not ps2 and args['disc'] not in ('${disc}', '${playlist}', '${disc1}', '${disc2}'):
+    elif not ps2 and not ps3 and args['disc'] not in ('${disc}', '${playlist}', '${disc1}', '${disc2}'):
         need(extension(args['disc'], '.cue', '.chd', '.pbp', '.m3u'), 'start.disc is a .cue, .chd, .pbp or .m3u')
 
 
@@ -179,7 +186,7 @@ def status_result(value, name=None, report=False):
     if 'cardUnreadable' in value:
         boolean(value['cardUnreadable'], 'status.cardUnreadable')
     if 'console' in value:
-        need(value['console'] in ('ps1', 'ps2'), 'status.console must be "ps1" or "ps2"')
+        need(value['console'] in ('ps1', 'ps2', 'ps3'), 'status.console must be "ps1", "ps2" or "ps3"')
     need('progressPercent' in value and 'progressLabel' in value, 'status needs progressLabel and progressPercent')
     need(value['progressLabel'] is None or isinstance(value['progressLabel'], str), 'status.progressLabel')
     if value['progressPercent'] is not None:

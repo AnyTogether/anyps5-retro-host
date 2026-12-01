@@ -1,0 +1,86 @@
+Description: Include what five files use, for MSYS2 clang64
+ MSYS2 clang64's libc++ no longer brings <vector>, <system_error>, <exception> and
+ <iterator> in through other headers, so the Windows core stopped compiling.
+Author: AnyPS5 Desktop contributors
+Forwarded: no (upstream takes no pull request without its developer's permission; AnyTogether/AnyPS5-Desktop#170)
+Last-Update: 2026-11-29
+
+diff --git a/Utilities/Config.cpp b/Utilities/Config.cpp
+index 07b31574f191ad1f2a26c6faf00c638577425884..3fa7613fcb38fd0d145fcdb5f64dca02c3adf690 100644
+--- a/Utilities/Config.cpp
++++ b/Utilities/Config.cpp
+@@ -1,3 +1,4 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-02-windows-includes.patch (AnyPS5 Desktop contributors): includes the file uses */
+ #include "stdafx.h"
+ #include "Config.h"
+ #include "util/types.hpp"
+@@ -5,6 +6,7 @@
+ #include "util/cctype.hpp"
+ 
+ #include <charconv>
++#include <system_error>
+ 
+ LOG_CHANNEL(cfg_log, "CFG");
+ 
+diff --git a/Utilities/JIT.h b/Utilities/JIT.h
+index bc576429a210d5af92ad00c7b8c0f29bff6a497c..6223d88ec9a4f8ecc9bf08e975d2629fd90fb6cf 100644
+--- a/Utilities/JIT.h
++++ b/Utilities/JIT.h
+@@ -1,8 +1,13 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-02-windows-includes.patch (AnyPS5 Desktop contributors): includes the file uses */
+ #pragma once
+ 
+ #include "util/types.hpp"
+ #include <retro_atomic.h>
+ 
++#include <string>
++#include <string_view>
++#include <vector>
++
+ // Include asmjit with warnings ignored
+ #define ASMJIT_EMBED
+ #ifndef ASMJIT_STATIC // as the CMake build passes it
+diff --git a/Utilities/Thread.cpp b/Utilities/Thread.cpp
+index eb6b4a49a6ae07dbfccff44ab4ce2f21b01efae1..0e49cccb4178d0af6d11c50f5d11b5f395cdc42d 100644
+--- a/Utilities/Thread.cpp
++++ b/Utilities/Thread.cpp
+@@ -1,8 +1,10 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-02-windows-includes.patch (AnyPS5 Desktop contributors): includes the file uses */
+ #include "stdafx.h"
+ #include "Emu/System.h"
+ #include "Emu/Cell/SPUThread.h"
+ #include "Emu/Cell/PPUThread.h"
+ #include "Emu/Cell/lv2/sys_mmapper.h"
++#include <exception>
+ #include "Emu/Cell/lv2/sys_event.h"
+ #include "Emu/Cell/lv2/sys_process.h"
+ #include "Emu/RSX/RSXThread.h"
+diff --git a/rpcs3/Crypto/utils.cpp b/rpcs3/Crypto/utils.cpp
+index 1e40a9ddecc13706b476758c87fe855be6354ab6..c46becd54d27099076523fdc0bbf267941fa43a6 100644
+--- a/rpcs3/Crypto/utils.cpp
++++ b/rpcs3/Crypto/utils.cpp
+@@ -1,3 +1,4 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-02-windows-includes.patch (AnyPS5 Desktop contributors): includes the file uses */
+ // Copyright (C) 2014       Hykem <hykem@hotmail.com>
+ // Licensed under the terms of the GNU GPL, version 2.0 or later versions.
+ // http://www.gnu.org/licenses/gpl-2.0.txt
+@@ -12,6 +13,7 @@
+ #include <cstring>
+ #include <cstdio>
+ #include <ctime>
++#include <system_error>
+ #include "Utilities/StrFmt.h"
+ #include "Utilities/StrUtil.h"
+ #include "Utilities/File.h"
+diff --git a/rpcs3/Emu/NP/rpcn_client.h b/rpcs3/Emu/NP/rpcn_client.h
+index 400c7d00b221074f148a9ee6fc529fb0c40c469f..ee44dee2e5d82698a63297a18a778fee7e2fbbf6 100644
+--- a/rpcs3/Emu/NP/rpcn_client.h
++++ b/rpcs3/Emu/NP/rpcn_client.h
+@@ -1,5 +1,7 @@
++/* Modified on 2026-11-29 by anyps5-retro-host's ps3-02-windows-includes.patch (AnyPS5 Desktop contributors): includes the file uses */
+ #pragma once
+ 
++#include <iterator>
+ #include <optional>
+ #include <unordered_map>
+ #include "rpcn_signal.h"

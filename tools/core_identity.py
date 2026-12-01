@@ -12,10 +12,12 @@ prints anyps5-1-<SHA-256 of the manifest>, or with --manifest the manifest itsel
 cores/apply-core-patches.sh writes (the core and its commit, the date the patches last modified it,
 and each of the core's patches in cores/patches, in the byte order of their names, with its
 SHA-256) and the build options the core's patch <core>-01-core-build-identity adds, at the values
-the workflows build with. It also checks each of the core's patches for its GPL-3.0 section 5(a)
-notices (docs/host.md "SwanStation patches" and "LRPS2 patches"): a Last-Update: YYYY-MM-DD line
+the workflows build with. It also checks each of the core's patches for its dated notices (GPL-3.0
+section 5(a) for SwanStation and LRPS2, GPL-2.0 section 2(a) for parallel-ps3; docs/host.md
+"SwanStation patches", "LRPS2 patches" and "parallel-ps3 patches"): a Last-Update: YYYY-MM-DD line
 in its header, and in every file it changes an added line "Modified on <that date> by
-anyps5-retro-host's <its name>" ("Added on" for a file it creates).
+anyps5-retro-host's <its name>" ("Added on" for a file it creates). parallel-ps3 has no build
+identity; tools/package_release.py takes only the date the ps3 patches last modified it.
 
     python3 tools/core_identity.py --same <file>... [--swanstation-commit <sha> | --lrps2-commit <sha>]
 

@@ -35,7 +35,8 @@
           "ps1Lockstep",
           "saveStates",
           "ps2ResolutionLimits",
-          "gamePerformance"
+          "gamePerformance",
+          "ps3"
         ],
         "pixelFormat": "rgba8"
       },

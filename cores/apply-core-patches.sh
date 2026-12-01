@@ -2,24 +2,25 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 AnyPS5 Desktop contributors
 
-# Applies the host's patches for one core (docs/host.md "SwanStation patches" and "LRPS2
-# patches"): cores/patches/CORE-*.patch, in the byte order of their names (LC_ALL=C, as
-# tools/core_identity.py sorts them), to a clean checkout of that core at the commit the workflows
-# name (SWANSTATION_COMMIT for swanstation, LRPS2_COMMIT for lrps2). Each must apply cleanly; any
+# Applies the host's patches for one core (docs/host.md "SwanStation patches", "LRPS2 patches" and
+# "parallel-ps3 patches"): cores/patches/CORE-*.patch, in the byte order of their names (LC_ALL=C,
+# as tools/core_identity.py sorts them), to a clean checkout of that core at the commit the
+# workflows name (SWANSTATION_COMMIT for swanstation, LRPS2_COMMIT for lrps2, PS3_COMMIT for ps3). Each must apply cleanly; any
 # that does not stops the build. The patches go into git's index, whose files have the
 # repository's LF line endings, and the files are then checked out again, so the patches also
 # apply where git writes CRLF (Windows, core.autocrlf). Last it writes anyps5-core-source.txt into
 # the checkout, which the core's patch CORE-01-core-build-identity turns into the core's build
 # identity (docs/netplay.md "Core build identity"): the core and its commit, the date the patches
 # last modified it (the latest of their Last-Update headers), and each patch's SHA-256 and name, in
-# the order applied, one per line with LF endings. The patches are LF in every checkout
-# (.gitattributes). A checkout with any change or untracked file is refused, so the manifest names
+# the order applied, one per line with LF endings. The patches are the same bytes in every checkout
+# (.gitattributes): LF, except the ps3 ones, which are kept byte for byte because parallel-ps3 has
+# CRLF files. A checkout with any change or untracked file is refused, so the manifest names
 # the source exactly.
 set -euo pipefail
 export LC_ALL=C
 
-if [[ $# -ne 2 || ! "$1" =~ ^(swanstation|lrps2)$ ]]; then
-  echo 'Usage: cores/apply-core-patches.sh swanstation|lrps2 CHECKOUT' >&2
+if [[ $# -ne 2 || ! "$1" =~ ^(swanstation|lrps2|ps3)$ ]]; then
+  echo 'Usage: cores/apply-core-patches.sh swanstation|lrps2|ps3 CHECKOUT' >&2
   exit 2
 fi
 core=$1
