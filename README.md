@@ -71,8 +71,8 @@ against it rather than SwanStation, which needs a BIOS and a game.
 | The host (`src/`, `tests/`, `CMakeLists.txt`) | GPL-2.0-or-later ([LICENSES/GPL-2.0-or-later.txt](LICENSES/GPL-2.0-or-later.txt)) |
 | `3rdparty/libretro-common` | MIT, submodule of [libretro/libretro-common](https://github.com/libretro/libretro-common) (only `libretro.h` is used) |
 | `3rdparty/miniaudio` | Public domain or MIT-0, submodule of [mackron/miniaudio](https://github.com/mackron/miniaudio) at 0.11.26 |
-| `cores/patches` | GPL-3.0-only ([LICENSES/GPL-3.0-only.txt](LICENSES/GPL-3.0-only.txt)), patches to [libretro/swanstation](https://github.com/libretro/swanstation) and [libretro/parallel-ps2](https://github.com/libretro/parallel-ps2) that the host's SwanStation and LRPS2 are built with ([docs/host.md](docs/host.md) "SwanStation patches" and "LRPS2 patches") |
-| `cores/apply-core-patches.sh`, `cores/apply-swanstation-patches.sh` | MIT |
+| `cores/patches` | GPL-3.0-only ([LICENSES/GPL-3.0-only.txt](LICENSES/GPL-3.0-only.txt)), patches to [libretro/swanstation](https://github.com/libretro/swanstation) and [libretro/parallel-ps2](https://github.com/libretro/parallel-ps2) that the host's SwanStation and LRPS2 are built with; the `ps3-*` patches to [libretro-fork/parallel-ps3](https://github.com/libretro-fork/parallel-ps3) are GPL-2.0-only ([LICENSES/GPL-2.0-only.txt](LICENSES/GPL-2.0-only.txt)), as parallel-ps3 is ([docs/host.md](docs/host.md) "SwanStation patches", "LRPS2 patches" and "parallel-ps3 patches") |
+| `cores/apply-core-patches.sh`, `cores/apply-swanstation-patches.sh`, `cores/ps3-built-with.sh` | MIT |
 
 The JSON fixtures cannot hold a comment, and the patches' headers hold only
 DEP-3 fields, so [REUSE.toml](REUSE.toml) gives their licences. A launcher may copy anything that is MIT here.

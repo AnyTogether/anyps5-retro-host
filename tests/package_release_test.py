@@ -581,6 +581,8 @@ with tempfile.TemporaryDirectory() as folder:
             return f'refused: {refusal}'
     (folder / 'libMoltenVK.dylib').write_bytes(b'moltenvk')
     (folder / 'MOLTENVK').write_bytes(b'apache')
+    built_with = 'Built in the image x@sha256:1.\n- llvm 22.1.8. Source: https://example.org/llvm.tar.xz\n'
+    (folder / 'built-with.txt').write_bytes(built_with.encode())
     class PS3Arguments:
         system = 'linux-x64'
         version = '1.1.0'
@@ -588,6 +590,7 @@ with tempfile.TemporaryDirectory() as folder:
         ps3_core_licence = folder / 'COPYING'
         ps3_repository = ps3_repository
         ps3_commit = 'a' * 40
+        ps3_built_with = folder / 'built-with.txt'
         moltenvk = None
         moltenvk_licence = None
         notice = [f'ps3-x.txt={folder / "COPYING"}']
@@ -620,9 +623,18 @@ with tempfile.TemporaryDirectory() as folder:
     check('SOURCE-ps3.txt names the host source', f'{FORK} at commit {"c" * 40}.' in mac_source, True)
     check('SOURCE-ps3.txt says no firmware is in it', 'No PS3 firmware is in this package;' in mac_source, True)
     check('the macOS SOURCE-ps3.txt names MoltenVK', 'libMoltenVK.dylib is MoltenVK' in mac_source, True)
+    check('SOURCE-ps3.txt holds what the core was built with, as its own paragraph',
+          f'\n\n{built_with}\n' in mac_source, True)
     check('the Linux SOURCE-ps3.txt names no MoltenVK',
           'MoltenVK' in p.ps3_source_text('1.1.0', 'linux-x64', FORK, 'c' * 40, ps3_repository, 'a' * 40,
-                                          '2026-11-29'), False)
+                                          '2026-11-29', built_with), False)
+    for bad, why in ((b'', 'an empty'), (b'no newline', 'an unterminated'), (b'crlf\r\n', 'a CRLF'),
+                     (b'\xff\n', 'a non-UTF-8')):
+        (folder / 'bad-built-with.txt').write_bytes(bad)
+        PS3Arguments.ps3_built_with = folder / 'bad-built-with.txt'
+        check(f'{why} --ps3-built-with is refused',
+              refused(attempt(p.ps3_files, PS3Arguments, FORK, 'c' * 40), '--ps3-built-with'), True)
+    PS3Arguments.ps3_built_with = folder / 'built-with.txt'
     PS3Arguments.moltenvk = None
     check('the macOS PS3 package refuses to go without MoltenVK',
           refused(attempt(p.ps3_files, PS3Arguments, FORK, 'c' * 40), '--moltenvk'), True)
@@ -641,6 +653,10 @@ with tempfile.TemporaryDirectory() as folder:
                            '--ps3-commit', 'a' * 40)
     check('packing the PS3 package without its repository is refused', code != 0 and '--ps3-repository' in message,
           True)
+    code, message = packed('--ps3-core', str(folder / 'lib.so'), '--ps3-core-licence', str(folder / 'COPYING'),
+                           '--ps3-repository', ps3_repository, '--ps3-commit', 'a' * 40)
+    check('packing the PS3 package without what it was built with is refused',
+          code != 0 and '--ps3-built-with' in message, True)
 
     mac_host = [('anyps5-retro-host', b'host', p.EXECUTABLE), ('swanstation_libretro.dylib', b'core', p.PLAIN),
                 ('licenses/LICENSE', b'licence', p.PLAIN)]

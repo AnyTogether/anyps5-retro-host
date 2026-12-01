@@ -44,6 +44,20 @@ env:
   # URL, so its text is shipped too: SPDX's copy at a fixed tag, checked by its sha256.
   APACHE_URL: https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/Apache-2.0.txt
   APACHE_SHA256: 074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff
+  # parallel-ps3's libretro-common is RetroArch's, without the licence files RetroArch keeps beside
+  # the WMA decoder, which its files name: they are shipped from RetroArch at a fixed commit, each
+  # checked by its sha256, as RetroArch ships them. Its MP3 and Vorbis decoders carry no licence of
+  # their own, in RetroArch too, so the licences of minimp3 and stb_vorbis, which they come from,
+  # are shipped the same way (docs/ps3.md "Releases").
+  RETROARCH_WMA_URL: https://raw.githubusercontent.com/libretro/RetroArch/35eefa81280b6dee480a7e86d7572d4dd4baee99/libretro-common/formats/wma
+  RETROARCH_WMA_SHA256: |
+    a637e8248e40cb5dd0c33238dea386ee33e7d314bd1b631cf4be52222911a92d  COPYING.MIT
+    d5669af743d059b006298e6167d3c3f250b3249ec6128d759a95f15b5f1c5b15  COPYING.MIT.WaxFlow
+    58de58d34294ec3837147b288a64874eea05fdb80dbad4d6d72c6d203aa13d02  PROVENANCE.md
+  MINIMP3_LICENSE_URL: https://raw.githubusercontent.com/lieff/minimp3/48e3a085f0e1a99446b34614e1e7f17f09dc2e82/LICENSE
+  MINIMP3_LICENSE_SHA256: 6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01
+  STB_LICENSE_URL: https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/LICENSE
+  STB_LICENSE_SHA256: eb36e45c704dd0b59730115523e089b051852625b4db0a6fe76c991900af20e7
   # LRPS2's PCSX2 files are LGPL-3.0-or-later and name the licence only by URL, and LRPS2 carries only
   # COPYING.GPLv3, so the LGPL-3.0 text is shipped too, the same way (SPDX's copy also holds the GPL).
   LGPL_URL: https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/LGPL-3.0-or-later.txt
@@ -138,11 +152,10 @@ jobs:
         with:
           name: ps3-core-${{ matrix.system }}
           path: ps3-out
-      - if: matrix.system == 'windows-x64'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
-          name: ps3-licences-${{ matrix.system }}
-          path: ps3-licences
+          name: ps3-build-${{ matrix.system }}
+          path: ps3-build
       - name: Fetch parallel-ps3 and the submodules its core builds in, for their licences
         run: |
           git init -q ps3
@@ -160,6 +173,32 @@ jobs:
         run: |
           curl -fsSL "$APACHE_URL" -o apache-2.0.txt
           echo "$APACHE_SHA256  apache-2.0.txt" | sha256sum -c -
+      - name: Fetch the licences parallel-ps3's libretro-common names but does not hold
+        run: |
+          mkdir -p lrc-licences
+          cd lrc-licences
+          for file in COPYING.MIT COPYING.MIT.WaxFlow PROVENANCE.md; do
+            curl -fsSL "$RETROARCH_WMA_URL/$file" -o "$file"
+          done
+          printf '%s' "$RETROARCH_WMA_SHA256" | sha256sum -c -
+          curl -fsSL "$MINIMP3_LICENSE_URL" -o minimp3-LICENSE
+          echo "$MINIMP3_LICENSE_SHA256  minimp3-LICENSE" | sha256sum -c -
+          curl -fsSL "$STB_LICENSE_URL" -o stb-LICENSE
+          echo "$STB_LICENSE_SHA256  stb-LICENSE" | sha256sum -c -
+          cd ..
+          grep -q 'COPYING.MIT.WaxFlow and PROVENANCE.md' ps3/rpcs3/libretro/libretro-common/formats/wma/rwma_pro.c
+          grep -q 'minimp3-derived' ps3/rpcs3/libretro/libretro-common/formats/mp3/rmp3.c
+          grep -q 'stb_vorbis-derived' ps3/rpcs3/libretro/libretro-common/formats/vorbis/rvorbis.c
+          # lrc_hash.c is MIT (in ps3-libretro-common-MIT.txt) and keeps the copyright of the SHA-1
+          # code it adapts, with no licence of its own, as in RetroArch: that copyright goes too.
+          {
+            echo "libretro-common's hash/lrc_hash.c (MIT, in ps3-libretro-common-MIT.txt) keeps this notice"
+            echo "for the SHA-1 code it adapts:"
+            echo
+            awk '/^ \*  sha1\.c$/ { f = 1 } f { print } f && /All Rights Reserved/ { exit }' \
+              ps3/rpcs3/libretro/libretro-common/hash/lrc_hash.c
+          } > lrc-licences/lrc_hash-sha1.txt
+          grep -q 'Paul E. Jones' lrc-licences/lrc_hash-sha1.txt
       - name: Pack the PS3 package
         run: |
           set -- --notice ps3-asmjit-Zlib.txt=ps3/3rdparty/asmjit/asmjit/LICENSE.md \
@@ -173,6 +212,12 @@ jobs:
             --notice ps3-vulkan-headers-Apache-2.0.txt=apache-2.0.txt \
             --notice ps3-h264-MIT.txt=ps3/rpcs3/libretro/libretro-common/formats/h264/COPYING.MIT \
             --notice ps3-h264-OpenH264-BSD-2-Clause.txt=ps3/rpcs3/libretro/libretro-common/formats/h264/COPYING.OpenH264 \
+            --notice ps3-libretro-common-wma-MIT.txt=lrc-licences/COPYING.MIT \
+            --notice ps3-libretro-common-wma-WaxFlow-MIT.txt=lrc-licences/COPYING.MIT.WaxFlow \
+            --notice ps3-libretro-common-wma-PROVENANCE.md=lrc-licences/PROVENANCE.md \
+            --notice ps3-libretro-common-rmp3-minimp3-CC0-1.0.txt=lrc-licences/minimp3-LICENSE \
+            --notice ps3-libretro-common-rvorbis-stb_vorbis-MIT-or-Unlicense.txt=lrc-licences/stb-LICENSE \
+            --notice ps3-libretro-common-lrc_hash-sha1.txt=lrc-licences/lrc_hash-sha1.txt \
             --mit-notice ps3-libretro-common-MIT.txt=ps3/rpcs3/libretro/libretro-common \
             --mit-notice ps3-khronos-gl-MIT.txt=ps3/3rdparty/GL \
             --mit-notice ps3-fidelityfx-fsr-MIT.txt=ps3/3rdparty/GPUOpen/include \
@@ -188,11 +233,12 @@ jobs:
               set -- "$@" --notice ps3-sse2neon-MIT.txt=sse2neon-notice.txt \
                 --moltenvk ps3-out/libMoltenVK.dylib --moltenvk-licence ps3-out/MoltenVK-LICENSE ;;
             windows-x64)
-              for file in ps3-licences/*; do set -- "$@" --notice "ps3-clang64-$(basename "$file")=$file"; done ;;
+              for file in ps3-build/licences/*; do set -- "$@" --notice "ps3-clang64-$(basename "$file")=$file"; done ;;
           esac
           python3 tools/package_release.py --version "${{ needs.version.outputs.version }}" \
             --system ${{ matrix.system }} --ps3-core ps3-out/${{ matrix.core }} --ps3-core-licence ps3/LICENSE \
-            --ps3-repository "$PS3_REPOSITORY" --ps3-commit "$PS3_COMMIT" "$@" --out release
+            --ps3-repository "$PS3_REPOSITORY" --ps3-commit "$PS3_COMMIT" \
+            --ps3-built-with ps3-build/built-with.txt "$@" --out release
       - name: The zip holds the core and MoltenVK that ran, and names this run's source
         run: |
           stem="anyps5-retro-host-${{ needs.version.outputs.version }}-${{ matrix.system }}-ps3"

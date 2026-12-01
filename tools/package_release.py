@@ -26,12 +26,15 @@ writing over any of its files.
 
     python3 tools/package_release.py --version 1.1.0 --system macos-arm64 --ps3-core <parallel-ps3>
         --ps3-core-licence <parallel-ps3's GPL-2.0 text> --ps3-repository <url> --ps3-commit <sha>
-        [--moltenvk <libMoltenVK.dylib> --moltenvk-licence <MoltenVK's LICENSE>]
+        --ps3-built-with <what the core was built with> [--moltenvk <libMoltenVK.dylib> --moltenvk-licence <MoltenVK's LICENSE>]
         [--host-repository <url>] [--host-commit <sha>] --out <folder>
 
 writes the PS3 package, anyps5-retro-host-<version>-<system>-ps3.zip and its .files, the same way:
 parallel-ps3 (the PS3 core), its licence, SOURCE-ps3.txt, which names the core's repository and
-commit and the host's ps3-*.patch files applied to it, with the date they last modified it, and, for macos-arm64 and only there, MoltenVK as libMoltenVK.dylib beside the core with
+commit and the host's ps3-*.patch files applied to it, with the date they last modified it, and
+the text of --ps3-built-with: the toolchain or image the core was built with, and each library
+from outside the core's tree that is linked into it, by package name and version, with where its
+source is fetched (ps3-core.yml writes it as it builds the core). For macos-arm64 and only there, MoltenVK as libMoltenVK.dylib beside the core with
 its licence as licenses/ps3-moltenvk-Apache-2.0.txt, since macOS has no Vulkan of its own and the
 core opens libMoltenVK.dylib by name (docs/ps3.md "Drawing"). Every licence is under
 licenses/ps3-.
@@ -262,7 +265,8 @@ def lrps2_source_text(version, system, host_repository, host_commit, lrps2_commi
     )
 
 
-def ps3_source_text(version, system, host_repository, host_commit, ps3_repository, ps3_commit, modified):
+def ps3_source_text(version, system, host_repository, host_commit, ps3_repository, ps3_commit, modified,
+                    built_with):
     moltenvk = (f'{PS3_VULKAN[system]} is MoltenVK (Apache-2.0), unmodified, from its release by the\n'
                 'Khronos Group at https://github.com/KhronosGroup/MoltenVK, which parallel-ps3\n'
                 'opens as its Vulkan library.\n') if system in PS3_VULKAN else ''
@@ -278,6 +282,9 @@ def ps3_source_text(version, system, host_repository, host_commit, ps3_repositor
         'built with the core\'s own build scripts.\n'
         f'parallel-ps3 was modified by AnyPS5 Desktop contributors, last on {modified};\n'
         'each patch and each file it changes say what was changed and when.\n'
+        '\n'
+        f'{built_with}'
+        '\n'
         f'{moltenvk}'
         'It is loaded by anyps5-retro-host, built from\n'
         f'{host_repository} at commit {host_commit}.\n'
@@ -338,6 +345,7 @@ def ps3_files(args, host_repository, host_commit):
     repository = public_url(args.ps3_repository)
     if repository is None:
         raise SystemExit(f'--ps3-repository {args.ps3_repository} is not a published repository')
+    built_with = built_with_text(args.ps3_built_with)
     licences = [
         ('licenses/ps3-GPL-2.0-only.txt', Path(args.ps3_core_licence).read_bytes(), PLAIN),
         *([('licenses/ps3-moltenvk-Apache-2.0.txt', Path(args.moltenvk_licence).read_bytes(), PLAIN)] if vulkan else []),
@@ -351,10 +359,21 @@ def ps3_files(args, host_repository, host_commit):
         *([(vulkan, Path(args.moltenvk).read_bytes(), PLAIN)] if vulkan else []),
         (source_name('ps3'),
          ps3_source_text(args.version, args.system, host_repository, host_commit, repository,
-                         args.ps3_commit, core_identity.modified('ps3')).encode('utf-8'),
+                         args.ps3_commit, core_identity.modified('ps3'), built_with).encode('utf-8'),
          PLAIN),
         *licences,
     ]
+
+
+def built_with_text(path):
+    """The text of --ps3-built-with for SOURCE-ps3.txt: UTF-8 lines ending in a newline, not blank."""
+    try:
+        text = Path(path).read_bytes().decode('utf-8')
+    except UnicodeDecodeError:
+        raise SystemExit(f'--ps3-built-with {path} is not UTF-8')
+    if not text.strip() or not text.endswith('\n') or '\r' in text:
+        raise SystemExit(f'--ps3-built-with {path} must be lines of text, each ending in a newline')
+    return text
 
 
 def extra_notices(entries):
@@ -793,6 +812,7 @@ def main():
     parser.add_argument('--ps3-core')
     parser.add_argument('--ps3-core-licence')
     parser.add_argument('--ps3-repository', metavar='URL')
+    parser.add_argument('--ps3-built-with', metavar='FILE')
     parser.add_argument('--moltenvk')
     parser.add_argument('--moltenvk-licence')
     parser.add_argument('--notice', action='append', metavar='NAME=PATH')
@@ -818,12 +838,13 @@ def main():
     own = {
         None: ('host', 'core', 'core_licence', 'core_notices', 'swanstation_commit'),
         'lrps2': ('ps2_core', 'ps2_core_licence', 'ps2_core_notices', 'lrps2_commit'),
-        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'moltenvk', 'moltenvk_licence'),
+        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'ps3_built_with', 'moltenvk',
+                'moltenvk_licence'),
     }
     required = {
         None: ('host', 'core', 'core_licence', 'swanstation_commit'),
         'lrps2': ('ps2_core', 'ps2_core_licence', 'lrps2_commit'),
-        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit'),
+        'ps3': ('ps3_core', 'ps3_core_licence', 'ps3_repository', 'ps3_commit', 'ps3_built_with'),
     }
     kind = 'lrps2' if args.ps2_core is not None else 'ps3' if args.ps3_core is not None else None
     needed = ('version', 'system', *required[kind], 'out')

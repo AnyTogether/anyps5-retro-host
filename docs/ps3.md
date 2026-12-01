@@ -208,7 +208,17 @@ licence (GPL-2.0-only) and the notices of the code built into it under
 `licenses/ps3-` (host.md "Releases" lists them), and `SOURCE-ps3.txt`, which
 says the package is experimental, names `PS3_REPOSITORY` at `PS3_COMMIT` and
 the host's `ps3-*` patches applied to it, and says when they last modified
-the core, as `SOURCE-lrps2.txt` does. The macOS package also holds MoltenVK
+the core, as `SOURCE-lrps2.txt` does. `SOURCE-ps3.txt` also says what the
+core was built with: on Linux the image by its digest, on Windows MSYS2's
+clang64, on macOS the Xcode, and each library from outside the core's tree
+that is linked into it, by package name and version, with the address its
+source is fetched from (LLVM's release source, the toolchain PPA's `gcc-13`
+for libstdc++ and libgcc, `repo.msys2.org/mingw/sources` for MSYS2's).
+[`cores/ps3-built-with.sh`](../cores/ps3-built-with.sh) writes that where
+the core is built, just before it is built, checks that every source
+address answers, and on Windows copies those packages' licences; the result
+is cached with the core in `ps3-build`, so a cached core keeps the versions
+it was built with. The macOS package also holds MoltenVK
 (`libMoltenVK.dylib`, v1.4.2, unmodified) with its Apache-2.0 licence, beside
 the core, where the core's `dlopen("libMoltenVK.dylib")` finds it.
 

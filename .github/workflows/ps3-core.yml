@@ -7,7 +7,9 @@
 # every game with errorCode bios (docs/ps3.md "The firmware"). same-ps3-core then checks that every
 # system's core reports the same build. A whole core build takes one to two and a half hours, so
 # each system's core is kept in the Actions cache under PS3_COMMIT, the patches and PS3_BUILD, and
-# built again only when one of them changes. A tag's run (a release) always builds afresh.
+# built again only when one of them changes. A tag's run (a release) always builds afresh. Each
+# build also records what it was built with, and on Windows the licences of what it links, in
+# ps3-build (cores/ps3-built-with.sh), kept and cached with the core for its SOURCE-ps3.txt.
 name: ps3-core
 on:
   # Branches only: GitHub applies no paths filter to a tag push, and a release tag's core build is
@@ -18,6 +20,7 @@ on:
       - .github/workflows/ps3-core.yml
       - .github/actions/ps3-test-vulkan/**
       - cores/apply-core-patches.sh
+      - cores/ps3-built-with.sh
       - cores/patches/ps3-*.patch
       - src/**
       - CMakeLists.txt
@@ -38,7 +41,7 @@ env:
   # The core's own CI image for Linux, pinned by digest (rpcs3/rpcs3-ci-jammy:2.1 on 2026-11-29).
   PS3_LINUX_IMAGE: rpcs3/rpcs3-ci-jammy@sha256:e5f21d10b6e897d578537776877690c75879d0bf0bd4e2745c06588d580d53ff
   # Raised whenever the build steps below change, so the cached cores are built again.
-  PS3_BUILD: '2'
+  PS3_BUILD: '3'
 jobs:
   core:
     name: core (${{ matrix.system }})
@@ -78,7 +81,9 @@ jobs:
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: ps3-out
+          path: |
+            ps3-out
+            ps3-build
           key: ps3-core-${{ matrix.system }}-${{ env.PS3_COMMIT }}-${{ hashFiles('cores/apply-core-patches.sh', 'cores/patches/ps3-*.patch') }}-${{ env.PS3_BUILD }}
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Fetch parallel-ps3 and apply the host's patches
@@ -99,6 +104,9 @@ jobs:
         run: |
           mkdir -p ps3-out
           docker pull --quiet "$PS3_LINUX_IMAGE"
+          docker run --rm -v "$PWD:/work" -e PS3_LINUX_IMAGE "$PS3_LINUX_IMAGE" \
+            sh /work/cores/ps3-built-with.sh linux-x64 /work/ps3-build
+          sudo chown -R "$(id -u):$(id -g)" ps3-build
           docker run -v "$PWD/ps3:/rpcs3" -v "$PWD/ps3-out:/root/artifacts" --env-file ps3/.ci/docker.env \
             -e ARTDIR=/root/artifacts -e COMPILER=clang -e KEEP_SYMBOLS=0 \
             "$PS3_LINUX_IMAGE" /rpcs3/.ci/build-libretro.sh
@@ -111,11 +119,12 @@ jobs:
           install: >-
             mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-lld
             mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-llvm mingw-w64-clang-x86_64-pkgconf
-            mingw-w64-clang-x86_64-opencv base-devel git p7zip
+            mingw-w64-clang-x86_64-opencv base-devel git p7zip curl
       - if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Windows'
         name: Build under clang64 with the core's own script
         shell: msys2 {0}
         run: |
+          sh cores/ps3-built-with.sh windows-x64 ps3-build
           cd ps3
           KEEP_SYMBOLS=0 .ci/build-windows-clang-libretro.sh
           mkdir -p ../ps3-out
@@ -126,6 +135,7 @@ jobs:
           ARCH: arm64
         run: |
           sudo xcode-select -s /Applications/Xcode_16.0.app
+          sh cores/ps3-built-with.sh macos-arm64 ps3-build
           cd ps3
           .ci/build-macos-libretro.sh
           mkdir -p ../ps3-out
@@ -135,7 +145,9 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true' && github.ref_type != 'tag'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: ps3-out
+          path: |
+            ps3-out
+            ps3-build
           key: ${{ steps.cache.outputs.cache-primary-key }}
       # The Linux core must load on Ubuntu 22.04, the oldest system the host is built and tested on:
       # it needs no libstdc++ (linked in by ps3-06-linux-static-libstdcxx.patch) and no glibc symbol
@@ -163,24 +175,12 @@ jobs:
           name: ps3-core-${{ matrix.system }}
           path: ps3-out
           if-no-files-found: error
-      # The libraries clang64 links into the Windows core statically, whose licences the PS3 package
-      # carries (docs/ps3.md "Releases"): what each package installs under share/licenses.
-      - if: runner.os == 'Windows'
-        name: The licences of the clang64 libraries in the Windows core
-        shell: msys2 {0}
-        run: |
-          mkdir -p ps3-licences
-          for package in libc++ libunwind zlib zstd libwinpthread; do
-            pacman -Ql "mingw-w64-clang-x86_64-$package" | awk '$2 ~ /\/share\/licenses\/.+[^\/]$/ { print $2 }' > files.txt
-            test -s files.txt || { echo "mingw-w64-clang-x86_64-$package installs no licence"; exit 1; }
-            while read -r file; do cp "$file" "ps3-licences/$package-$(basename "$file")"; done < files.txt
-          done
-          ls -l ps3-licences
-      - if: runner.os == 'Windows'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      # What the core was built with, and on Windows the licences of the clang64 libraries it links
+      # statically, for its package (docs/ps3.md "Releases").
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: ps3-licences-${{ matrix.system }}
-          path: ps3-licences
+          name: ps3-build-${{ matrix.system }}
+          path: ps3-build
           if-no-files-found: error
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgles2 libegl-mesa0
