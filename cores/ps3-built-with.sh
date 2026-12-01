@@ -101,8 +101,11 @@ windows-x64)
     rm "$folder/files.txt"
     ;;
 macos-arm64)
-    clang="$(sed -n 's/^LLVM_COMMIT=\([0-9a-f]\{40\}\)$//p' ps3/.ci/build-macos-libretro.sh)"
-    known "LLVM_COMMIT in ps3/.ci/build-macos-libretro.sh" "$clang"
+    clang="$(sed -n 's/^LLVM_COMMIT=\([0-9a-f]\{40\}\)$/\1/p' ps3/.ci/build-macos-libretro.sh)"
+    if ! echo "$clang" | grep -qx '[0-9a-f]\{40\}'; then
+        echo "found no LLVM_COMMIT in ps3/.ci/build-macos-libretro.sh" >&2
+        exit 1
+    fi
     {
         echo "On macOS the core is built with a clang that its build script compiles from"
         echo "https://github.com/llvm/llvm-project at commit $clang, using the SDK of"

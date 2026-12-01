@@ -6,7 +6,7 @@
 # it through the host with no firmware: it must load, report its name, PS3_COMMIT and ps3, and end
 # every game with errorCode bios (docs/ps3.md "The firmware"). same-ps3-core then checks that every
 # system's core reports the same build. A whole core build takes one to two and a half hours, so
-# each system's core is kept in the Actions cache under PS3_COMMIT, the patches and PS3_BUILD, and
+# each system's core is kept in the Actions cache under PS3_COMMIT, the patches, ps3-built-with.sh and PS3_BUILD, and
 # built again only when one of them changes. A tag's run (a release) always builds afresh. Each
 # build also records what it was built with, and on Windows the licences of what it links, in
 # ps3-build (cores/ps3-built-with.sh), kept and cached with the core for its SOURCE-ps3.txt.
@@ -84,7 +84,7 @@ jobs:
           path: |
             ps3-out
             ps3-build
-          key: ps3-core-${{ matrix.system }}-${{ env.PS3_COMMIT }}-${{ hashFiles('cores/apply-core-patches.sh', 'cores/patches/ps3-*.patch') }}-${{ env.PS3_BUILD }}
+          key: ps3-core-${{ matrix.system }}-${{ env.PS3_COMMIT }}-${{ hashFiles('cores/apply-core-patches.sh', 'cores/ps3-built-with.sh', 'cores/patches/ps3-*.patch') }}-${{ env.PS3_BUILD }}
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Fetch parallel-ps3 and apply the host's patches
         run: |

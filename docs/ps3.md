@@ -84,8 +84,9 @@ in step with upstream's:
 The core's submodules use paths relative to their GitHub owner (`../../…`),
 so the workflow points them at GitHub as the buildbot does before it fetches
 them. A whole build takes one to two and a half hours, so `ps3-core.yml` keeps
-each system's core in the Actions cache under `PS3_COMMIT`, the patches and
-`PS3_BUILD`, and builds it again only when one of them changes. A tag's run,
+each system's core in the Actions cache under `PS3_COMMIT`, the patches,
+`cores/ps3-built-with.sh` and `PS3_BUILD`, and builds it again only when one
+of them changes. A tag's run,
 which makes a release, always builds the core afresh.
 
 The core's `library_version` is its own: upstream's RPCS3 build and the
