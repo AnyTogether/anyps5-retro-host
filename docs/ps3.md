@@ -210,10 +210,13 @@ says the package is experimental, names `PS3_REPOSITORY` at `PS3_COMMIT` and
 the host's `ps3-*` patches applied to it, and says when they last modified
 the core, as `SOURCE-lrps2.txt` does. `SOURCE-ps3.txt` also says what the
 core was built with: on Linux the image by its digest, on Windows MSYS2's
-clang64, on macOS the Xcode, and each library from outside the core's tree
+clang64, on macOS the LLVM commit its clang is compiled from and the Xcode
+whose SDK it uses, and each library from outside the core's tree
 that is linked into it, by package name and version, with the address its
-source is fetched from (LLVM's release source, the toolchain PPA's `gcc-13`
-for libstdc++ and libgcc, `repo.msys2.org/mingw/sources` for MSYS2's).
+source is fetched from (LLVM's release source; GCC's release for libstdc++
+and libgcc, with the toolchain PPA's `gcc-13` source package while the PPA,
+which deletes superseded sources, still has it; `repo.msys2.org/mingw/sources`
+for MSYS2's).
 [`cores/ps3-built-with.sh`](../cores/ps3-built-with.sh) writes that where
 the core is built, just before it is built, checks that every source
 address answers, and on Windows copies those packages' licences; the result
